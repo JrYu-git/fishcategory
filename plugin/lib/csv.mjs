@@ -1,0 +1,103 @@
+const MISSING_TOKENS = new Set([
+  '', 'na', 'n/a', 'n.a.', 'null', 'none', 'nan', 'missing', 'unknown', '.',
+]);
+
+const NUMERIC_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
+
+export function parseCsv(text, { maxRows = 250_000 } = {}) {
+  if (typeof text !== 'string') throw new TypeError('CSV content must be text');
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+  let afterQuote = false;
+  let recordNumber = 1;
+
+  const finishCell = () => {
+    row.push(cell);
+    cell = '';
+    afterQuote = false;
+  };
+
+  const finishRow = () => {
+    finishCell();
+    if (!(row.length === 1 && row[0] === '')) {
+      rows.push(row);
+      if (rows.length > maxRows + 1) {
+        throw new Error(`CSV exceeds the ${maxRows.toLocaleString()} data-row limit`);
+      }
+    }
+    row = [];
+    recordNumber += 1;
+  };
+
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+
+    if (inQuotes) {
+      if (character === '"') {
+        if (text[index + 1] === '"') {
+          cell += '"';
+          index += 1;
+        } else {
+          inQuotes = false;
+          afterQuote = true;
+        }
+      } else if (character === '\r') {
+        cell += '\n';
+        if (text[index + 1] === '\n') index += 1;
+      } else {
+        cell += character;
+      }
+      continue;
+    }
+
+    if (afterQuote) {
+      if (character === ',') {
+        finishCell();
+      } else if (character === '\n' || character === '\r') {
+        if (character === '\r' && text[index + 1] === '\n') index += 1;
+        finishRow();
+      } else if (character !== ' ' && character !== '\t') {
+        throw new Error(`Unexpected character after a quoted field in CSV record ${recordNumber}`);
+      }
+      continue;
+    }
+
+    if (character === '"') {
+      if (cell.length !== 0) {
+        throw new Error(`Unexpected quote in an unquoted field in CSV record ${recordNumber}`);
+      }
+      inQuotes = true;
+    } else if (character === ',') {
+      finishCell();
+    } else if (character === '\n' || character === '\r') {
+      if (character === '\r' && text[index + 1] === '\n') index += 1;
+      finishRow();
+    } else {
+      cell += character;
+    }
+  }
+
+  if (inQuotes) throw new Error(`Unclosed quoted field in CSV record ${recordNumber}`);
+  if (cell.length > 0 || row.length > 0 || afterQuote) finishRow();
+
+  if (rows.length === 0) throw new Error('CSV is empty');
+  return rows;
+}
+
+export function classifyCell(rawValue) {
+  const value = String(rawValue ?? '').trim();
+  if (MISSING_TOKENS.has(value.toLocaleLowerCase('en-US'))) return { kind: 'missing' };
+  if (!NUMERIC_PATTERN.test(value)) return { kind: 'nonnumeric' };
+
+  const number = Number(value);
+  if (!Number.isFinite(number)) return { kind: 'nonnumeric' };
+  return { kind: 'numeric', value: number };
+}
+
+export function isMissingValue(rawValue) {
+  return classifyCell(rawValue).kind === 'missing';
+}

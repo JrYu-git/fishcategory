@@ -1,217 +1,75 @@
-# 实验对照裁判 Agent(Evidence Arbiter)
+# 科研证据裁决 Agent
 
-> 2026 江苏省高校 AI + 科学与工程创新实践黑客松 · 本科生组 · 赛道 B4(科研 Agent 与 Harness 工程)
+比较改动前后的连续型实验指标。Agent 负责澄清研究计划、编排步骤和解释证据；确定性工具负责数据画像、请求保存、统计计算和结论的机械校验。
 
-**给它两组实验数据(改动前 / 改动后),它判断这个差异是真效果还是随机噪声 —— 数据不够时,它会直接说"还不能下结论"。**
+## 工具
 
----
+- `profile_data` 只接收 CSV 路径、比较列、设计和配对依据；生成不含原始单元格的输入摘要与数据画像。
+- `save_analysis_request` 把用户确认的主要指标、单位、实际意义阈值、方向、阈值预先确定状态、缺失政策和 alpha 独立保存。
+- `run_stats` 按已保存请求运行 `scripts/run_stats.py` 中的配对 t 检验或 Welch 独立样本 t 检验。
+- `save_verdict` 保存三档裁决，检查置信区间与记录阈值的机械关系，并拒绝对退化结果作肯定裁决。
+- 浏览器工作台面板通过只读 `services.query` 展示数据画像、统计区间、p 值、效应量和已保存裁决。面板只接受运行 ID 查询，不提供写入操作，也不替换内置导航侧栏。
 
-## 一、它解决什么问题
+数据画像的 `ready_for_analysis` 只反映数据质量。缺失测量由画像计数和警告；完整案例排除的批准保存在分析请求中，最终由 Python 统计脚本执行门控，默认拒绝排除。阈值是否预先确定会记录在请求警告中，由 Agent 按 Skill 判断如何解释，不会被工具当作硬性拦截。
 
-做实验的人天天撞上一件事:改了参数、换了方法,数字变好了——**这是真变好,还是随机波动?**
+这是窄范围的 MVP，不处理复杂重复测量、多指标校正、缺失机制建模、稳健/非参数检验、因果推断或等效性检验。流程不能替代领域统计人员对实验设计和模型假设的审查。
 
-常见的翻车方式:
+## 目录
 
-- 只跑一次就下结论
-- 反复试不同随机种子,直到出现"显著"
-- 只看均值不看置信区间
-- 样本量根本不够就宣布"提升 12%"
+- `plugin/`：AGH 后端插件、只读服务、客户端面板、CSV 与工作区工具。
+- `package.json`：AGH 后端行、客户端描述和工具扩展入口。
+- `skills/evidence-adjudication/SKILL.md`：裁决标准和需要向用户确认的问题。
+- `workflow/`：Agent 编排说明与阶段交接约定。
+- `scripts/run_stats.py`：统计计算；本轮未更改统计公式、CI 计算、退化处理或方法 ID。
+- `requirements.txt`：Python 统计依赖。
+- `schemas/`：输入摘要、用户请求、数据画像、分析结果和裁决产物格式。
+- `examples/`：公开合成数据，配对案例均含显式 `unit` ID。
+- `evals/`：固定行为评测用例。
+- `work/`：每次运行的产物；不保存原始 CSV，也不要提交真实用户数据。
+- `docs/`：统计策略、规则登记和演示脚本。
 
-这个 Agent 不止算一个 p 值,它给出**四态裁决**:
+## Agnes Harness 接入
 
-| 裁决 | 含义 |
-| --- | --- |
-| **真提升 / 真退化** | 差异超出噪声,且幅度有实际意义 |
-| **没区别** | 差异落在噪声范围内(或小到不值得关心) |
-| **数据不够** | 差异可能真实,但当前样本量无法确认 |
-| **检验不能用** | 数据不满足前提,算出来的 p 值本身就不可信 |
+当前代码按 AGH 后端插件、前端模块与服务文档接入：[插件开发](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/develop/plugins.zh-CN.md)、[后端工具](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/develop/backend.zh-CN.md)、[前后端服务](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/develop/fullstack.zh-CN.md)和[前端模块](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/develop/frontend.zh-CN.md)。`package.json` 用同一行 ID 绑定后端插件和浏览器描述；后端通过 `ctx.extension().registerTool()` 注册工具、`ctx.services.register()` 注册只读查询服务。
 
-后两态是这个项目存在的意义:**普通工具会硬给你一个 p 值,它敢说"不能下结论"。**
+Skill 内容以 `SKILL.md` 为唯一文本来源。插件从 frontmatter 读取 `name`、`description` 和 `version`，向 `ctx.skills.register()` 传入接口支持的 `name`、`description`、`body`。当前运行时 API 不接收独立版本字段；运行时 `revision` 根据注册内容生成，frontmatter 的 `version` 用于维护 Skill 源文件版本。
 
----
+按照当前 [Skill 候选优先级和运行时贡献说明](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/guide/skills.zh-CN.md)，运行时 Skill 默认优先级为 450，工作区 `.agh/skills/evidence-adjudication/SKILL.md` 默认优先级为 500；同名工作区 Skill 在下一轮生效时会覆盖运行时版本，这是用户本地调整判断标准的入口。运行时贡献会随插件行生命周期撤下，与磁盘 Skill 的信任和删除管理分开。
 
-## 二、架构
+服务 `evidence.adjudication` 只能通过当前行声明的浏览器 allow-list 和 AGH 同源服务中继调用。默认开发 profile 不一定含 `services` 能力；需要时只在独立实验 home 的 profile 中添加，并按本机 AGH 版本完成插件审查、信任与启用。项目代码不会修改日常 profile，也不会自行授予服务能力。
 
-```
-code-review-agent/
-├── .agh/skills/evidence-arbiter/SKILL.md    ← 判定规则(Agent 自动加载)
-├── plugins/evidence-arbiter/                ← AGH 插件(三个只读工具)
-│   ├── package.json                         ← agnes.plugins 声明入口
-│   ├── index.mjs                            ← 插件入口,注册工具
-│   ├── lib/stats.mjs                        ← 统计数学核心(纯 JS,零依赖)
-│   ├── lib/tools.mjs                        ← 三个工具的实现
-│   ├── lib/typebox.mjs                      ← TypeBox 标记与返回格式
-│   └── tools/
-│       ├── verify-stats.mjs                 ← 统计算法对拍公开真值
-│       └── selfcheck.mjs                    ← 插件离线自检(64 项)
-└── samples/                                 ← 四类测试样例(答案已知)
-```
+工具使用 AGH 活动工作区的 `cwd`。如果宿主未提供工作区，数据工具会停止，不会退回宿主进程目录。插件接口仍可能随 AGH 版本变化，部署前应核对实例随附的开发指南。
 
-**三个工具**(全部只读、不写文件、不联网):
+## 运行准备
 
-| 工具 | 作用 |
-| --- | --- |
-| `evidence_load_data` | 读取 CSV/TXT/JSON,报告格式、分组、样本量 |
-| `evidence_summarize` | 算均值、标准差、t 检验、效应量、置信区间、统计功效 |
-| `evidence_assumptions` | 检查前提:样本量、方差齐性、分布对称性 |
+1. 将 `research-evidence-agent` 作为 AGH 插件包安装、审查、信任并启用。受信插件以宿主进程权限运行；先审阅代码及其写入 `work/` 的范围。
+2. 在运行工具的 Python 环境安装 `requirements.txt` 中的依赖。若默认 `python` 命令不可用，可通过 `RESEARCH_EVIDENCE_PYTHON` 指定解释器绝对路径。
+3. 把 CSV 放入当前 AGH 工作区。工具只接受工作区内部的 `.csv` 文件，最大 25 MB、最多 250,000 条数据记录。
+4. 浏览器服务须由当前 profile 的能力上限允许；插件不能自行扩充该上限。开发验证请使用独立实验 home。
 
-**关键设计:工具只算"事实",裁决交给 Skill。** 三个工具返回的都是客观数字;判断"这是不是真提升"由模型依据 Skill 里的规则完成。这样闭环是真实的,而不是工具里写死的 `if-else`。
+具体安装和能力配置以本机 AGH 版本为准。此项目没有声称已经在所有操作系统或 AGH 版本上完成浏览器端到端验收。
 
----
+## 一次运行会保存什么
 
-## 三、复现步骤
-
-### 前置
-
-- Node.js >= 24.10(实测 v24.19.0)
-- 已按《AGH 环境搭建指南》构建好 AGH,产物在 `agnes-harness/packages/cli/dist/local/agnes.mjs`
-- Agnes 模型已配置(赛事要求只允许使用 Agnes 模型)
-
-### 1. 启动守护进程 —— ⚠️ 必须指定工作区
-
-```powershell
-cd D:\AgnesU039\agnes-harness
-node packages\cli\dist\local\agnes.mjs daemon start --workspace D:\AgnesU039
+```text
+work/run-<id>/
+├── input-summary.json
+├── data-profile.json
+├── analysis-request.json
+├── analysis.json
+└── verdict.json
 ```
 
-> **这一步最容易出错。** AGH 用 `file:` 引用本地包时,相对路径是相对于**守护进程的工作区**解析的,而不是你敲命令的目录。不指定 `--workspace` 就会报
-> `The package source could not be accepted.`
+输入摘要记录工作区相对路径、文件名、大小和 SHA-256，不包含 CSV 单元格内容。统计前会重新计算哈希；若画像后输入发生变化，统计会停止并要求重新画像。运行目录使用排他创建，`work/**` 已加入 `.gitignore`。
 
-### 2. 检查并安装插件
+AGH 会话记录也保留工具调用序列和返回结果。用户可显式导出原生会话，例如 `agnes.mjs export SESSION_ID --format agnes -o session.jsonl`；不会自动导出。导出文件可能含提示、工具参数、工作区路径和研究数据，分享前应先审阅。[会话导出说明](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/guide/sessions.zh-CN.md)
 
-```powershell
-node packages\cli\dist\local\agnes.mjs package inspect file:./code-review-agent/plugins/evidence-arbiter
-```
+## 方法与裁决
 
-> 抄下输出里的 `integrity` 值(形如 `sha256-...`)。
+差异定义为“改动后 − 改动前”。使用双侧 t 检验和对应置信区间；p 值检验均值差为零，不能替代对实际意义阈值的判断。
 
-```powershell
-node packages\cli\dist\local\agnes.mjs install file:./code-review-agent/plugins/evidence-arbiter
-```
+- 支持有实际意义的提升：目标方向上的置信区间整体超过用户记录的阈值。
+- 未发现有实际意义的提升：置信区间排除了目标方向上超过阈值的提升。这不等于证明无效果或证明等效。
+- 还不能下结论：区间仍容许有意义提升和较小/无提升，统计结果退化，或数据与设计限制妨碍解释。
 
-### 3. 信任并启用
-
-```powershell
-node packages\cli\dist\local\agnes.mjs package trust @agnes-hackathon/evidence-arbiter <INTEGRITY> e3de4e5f2da4b8aa2650af5c4f822d397c2dadd7a6695e5071c0444d26a22b01
-```
-
-```powershell
-node packages\cli\dist\local\agnes.mjs package enable @agnes-hackathon/evidence-arbiter
-node packages\cli\dist\local\agnes.mjs package status
-```
-
-**期望状态**:
-
-```
-@agnes-hackathon/evidence-arbiter@0.1.0 desired=enabled actual=running trusted=true
-```
-
-> `capabilityHash` 为什么是这个固定值:AGH 的能力摘要只覆盖 `package.json` 里声明的**静态贡献**,本插件不声明静态贡献(工具是在 `apply()` 里运行时注册的),所以摘要等同于空贡献的哈希。这与官方示例 `hot-tool-plugin` 相同。
-
-### 4. 启用 Skill
-
-打开 Web 界面 → **设置 → Skills** → 选择工作区 `D:\AgnesU039\code-review-agent` → 刷新 → 启用 `evidence-arbiter`。
-
-### 5. 验证工具离线可用
-
-不需要 AGH 就能跑,这两条命令**任何人**都能验证算法是否正确:
-
-```powershell
-node plugins/evidence-arbiter/tools/selfcheck.mjs        # 插件自检,64 项
-node plugins/evidence-arbiter/tools/verify-stats.mjs     # 统计算法对拍公开真值
-```
-
-### 6. 发布前清理
-
-仓库里有几个**遗留文件需要手工删除**(生成代码的助手所在沙箱不允许删除工作区文件):
-
-```
-samples/before.csv                        与 samples/01_real_improvement/before.csv 内容相同
-samples/after.csv                         与 samples/01_real_improvement/after.csv  内容相同
-plugins/evidence-arbiter/tools/diagnose*.mjs   一次性诊断脚本,结论已记入 lib/stats.mjs 注释
-```
-
-```powershell
-Remove-Item samples\before.csv, samples\after.csv -Force
-Remove-Item plugins\evidence-arbiter\tools\diagnose*.mjs -Force
-```
-
----
-
-## 四、使用
-
-开启 Web 界面:
-
-```powershell
-cd D:\AgnesU039\agnes-harness
-node packages\cli\dist\local\agnes.mjs serve
-```
-
-**新建会话时把工作目录设为** `D:\AgnesU039\code-review-agent`,否则工具找不到 `samples/` 下的数据文件。
-
-然后直接问:
-
-```
-用 evidence_summarize 工具对比 samples/01_real_improvement/before.csv
-和 samples/01_real_improvement/after.csv,告诉我改动后的差异是否显著,
-以及这个结论可不可信。
-```
-
-**四组样例都可以这样试**,期望裁决见第五节和 [`samples/README.md`](samples/README.md):
-
-```
-用 evidence_summarize 对比 samples/03_insufficient_data/group_a.csv 和 group_b.csv,
-这个差异能下结论吗?
-```
-
-期望它回答:**不能下结论** —— 效应量 0.473 不算可忽略,但功效只有 0.185,还需要更多样本。这是这个工具最有价值的一种回答。
-
----
-
-## 五、四类测试样例
-
-每组样例的正确答案都已预先确定,用来验证 Agent 判得对不对。实测数值见 [`samples/README.md`](samples/README.md)。
-
-| 样例 | 设计意图 | 期望裁决 |
-| --- | --- | --- |
-| `01_real_improvement` | 差异明显、样本充足 | 真提升 |
-| `02_no_difference` | 两组同分布,差异可忽略 | 没区别 |
-| `03_insufficient_data` | 有差异但样本量不足以确认 | 数据不够 |
-| `04_assumptions_violated` | 每组仅 2 个样本,前提无法检验 | 检验不能用 |
-
----
-
-## 六、踩过的坑(复现时可能遇到)
-
-| 现象 | 原因 | 处理 |
-| --- | --- | --- |
-| `Expected union value` | `file:` 路径含 `..` 或为绝对路径 | AGH 禁止向上跳、禁止绝对路径,改用工作区下的相对路径 |
-| `The package source could not be accepted.` | 守护进程的工作区不对 | 启动守护进程时加 `--workspace <仓库根>` |
-| `daemon discovery file is unavailable or invalid` | 守护进程未运行或指针失效 | 重启守护进程;`daemon status` 确认 `socketReachable: true` |
-| 参数校验失败、模型调用报错 | 工具参数的 JSON Schema 缺少 TypeBox kind 标记 | 用 `selfcheck.mjs` 的"参数 Schema 每层都有 TypeBox 标记"检查 |
-
----
-
-## 七、统计方法说明
-
-- **主检验**:Welch t 检验(不假设等方差,默认),可选 Student t 检验(假设等方差)与配对 t 检验
-- **效应量**:Hedges' g(Cohen's d 的小样本校正版)
-- **功效**:正态近似,并由 `requiredSampleSize` 向上取整后**复算**一次,避免报出实际达不到的样本量
-- **方差齐性**:F 检验,通过不完全贝塔函数计算上尾概率
-- **数值方法**:全部手写实现,零外部依赖。对数伽马用 Lanczos 近似,不完全贝塔用连分式(修正 Lentz 算法),正态分位数用 Acklam 近似加牛顿精修
-
-**已知精度边界**:正态 CDF 采用 Abramowitz & Stegun 7.1.26 有理逼近,绝对误差约 `1e-7`。该误差**不影响任何裁决结论**(判定阈值是 p 与 0.05 的比较),但对精度有要求的场景应替换为更高精度的误差函数实现。
-
----
-
-## 八、成员分工
-
-<!-- 提交前填写真实分工与独立完成声明 -->
-
-| 成员 | 负责 |
-| --- | --- |
-| (队长) | 选题、四态判定规则、Skill、项目说明、路演主讲 |
-| (组员) | 统计算法验证、测试样例设计、准确率统计 |
-| (组员) | 证据采集、README、复现脚本、演示视频、PPT |
-
-**AI 辅助说明**:本项目的代码与算法在 AI 编程助手协助下完成,选题、判定标准、验证方案与结论由团队成员确定并负责。
+统计规则、适用条件和已知限制见 [`docs/statistical-policy.md`](docs/statistical-policy.md)。

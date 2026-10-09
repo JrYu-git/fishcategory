@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Data quality profile",
+  "type": "object",
+  "required": [
+    "run_id", "file_name", "file_size_bytes", "file_sha256", "row_count", "columns",
+    "design", "pairing_basis", "pairing_key", "pairing_key_stats", "row_order_confirmed",
+    "before_column", "after_column", "before_numeric_count", "after_numeric_count",
+    "before_missing_count", "after_missing_count", "before_non_numeric_count", "after_non_numeric_count",
+    "complete_pair_count", "dropped_incomplete_pairs", "available_before_count", "available_after_count",
+    "issues", "warnings", "ready_for_analysis", "inspected_at"
+  ],
+  "properties": {
+    "run_id": {"type": "string", "format": "uuid"},
+    "file_name": {"type": "string"},
+    "file_size_bytes": {"type": "integer", "minimum": 0},
+    "file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "row_count": {"type": "integer", "minimum": 0},
+    "columns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "inferred_type", "non_empty_count", "numeric_count", "missing_count", "non_numeric_count"],
+        "properties": {
+          "name": {"type": "string"},
+          "inferred_type": {"enum": ["empty", "numeric", "categorical", "mixed"]},
+          "non_empty_count": {"type": "integer", "minimum": 0},
+          "numeric_count": {"type": "integer", "minimum": 0},
+          "missing_count": {"type": "integer", "minimum": 0},
+          "non_numeric_count": {"type": "integer", "minimum": 0}
+        },
+        "additionalProperties": false
+      }
+    },
+    "design": {"enum": ["paired", "independent"]},
+    "pairing_basis": {"enum": ["id_column", "user_confirmed_row_order", "not_applicable"]},
+    "pairing_key": {"type": ["string", "null"]},
+    "pairing_key_stats": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["unique_count", "missing_count", "duplicate_count"],
+          "properties": {
+            "unique_count": {"type": "integer", "minimum": 0},
+            "missing_count": {"type": "integer", "minimum": 0},
+            "duplicate_count": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "row_order_confirmed": {"type": "boolean"},
+    "before_column": {"type": "string"},
+    "after_column": {"type": "string"},
+    "before_numeric_count": {"type": "integer", "minimum": 0},
+    "after_numeric_count": {"type": "integer", "minimum": 0},
+    "before_missing_count": {"type": "integer", "minimum": 0},
+    "after_missing_count": {"type": "integer", "minimum": 0},
+    "before_non_numeric_count": {"type": "integer", "minimum": 0},
+    "after_non_numeric_count": {"type": "integer", "minimum": 0},
+    "complete_pair_count": {"type": ["integer", "null"], "minimum": 0},
+    "dropped_incomplete_pairs": {"type": ["integer", "null"], "minimum": 0},
+    "available_before_count": {"type": "integer", "minimum": 0},
+    "available_after_count": {"type": "integer", "minimum": 0},
+    "issues": {"type": "array", "items": {"type": "string"}},
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "ready_for_analysis": {"type": "boolean"},
+    "inspected_at": {"type": "string", "format": "date-time"}
+  },
+  "additionalProperties": false
+}

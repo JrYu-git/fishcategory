@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "User-confirmed analysis request",
+  "type": "object",
+  "required": [
+    "run_id", "file_path", "file_sha256", "before_column", "after_column", "design", "pairing_key", "pairing_basis",
+    "row_order_confirmed", "outcome_name", "outcome_unit", "meaningful_improvement_threshold", "improvement_direction",
+    "threshold_predeclared", "allow_incomplete_cases", "alpha", "warnings", "saved_at"
+  ],
+  "properties": {
+    "run_id": {"type": "string", "format": "uuid"},
+    "file_path": {"type": "string", "minLength": 1},
+    "file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "before_column": {"type": "string", "minLength": 1},
+    "after_column": {"type": "string", "minLength": 1},
+    "design": {"enum": ["paired", "independent"]},
+    "pairing_key": {"type": ["string", "null"]},
+    "pairing_basis": {"enum": ["id_column", "user_confirmed_row_order", "not_applicable"]},
+    "row_order_confirmed": {"type": "boolean"},
+    "outcome_name": {"type": "string", "minLength": 1},
+    "outcome_unit": {"type": "string", "minLength": 1},
+    "meaningful_improvement_threshold": {"type": "number", "exclusiveMinimum": 0},
+    "improvement_direction": {"enum": ["increase", "decrease"]},
+    "threshold_predeclared": {"type": "boolean"},
+    "allow_incomplete_cases": {"type": "boolean"},
+    "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "saved_at": {"type": "string", "format": "date-time"}
+  },
+  "additionalProperties": false
+}

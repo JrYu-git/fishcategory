@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Input summary",
+  "type": "object",
+  "required": [
+    "run_id", "file_name", "workspace_relative_path", "file_size_bytes", "file_sha256",
+    "row_count", "inspected_at", "source_csv_copied"
+  ],
+  "properties": {
+    "run_id": {"type": "string", "format": "uuid"},
+    "file_name": {"type": "string"},
+    "workspace_relative_path": {"type": "string"},
+    "file_size_bytes": {"type": "integer", "minimum": 0},
+    "file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "row_count": {"type": "integer", "minimum": 0},
+    "inspected_at": {"type": "string", "format": "date-time"},
+    "source_csv_copied": {"const": false}
+  },
+  "additionalProperties": false
+}

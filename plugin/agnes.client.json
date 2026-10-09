@@ -1,0 +1,12 @@
+{
+  "client": {
+    "entry": "./client/index.js",
+    "styles": ["./client/styles.css"],
+    "slots": ["workbench.panel"],
+    "publicConfig": {
+      "label": "科研证据裁决"
+    },
+    "services": ["evidence.adjudication"],
+    "projections": []
+  }
+}

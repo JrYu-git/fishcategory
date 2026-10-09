@@ -1,0 +1,36 @@
+{
+  "name": "research-evidence-agent",
+  "version": "0.3.0",
+  "description": "A cautious evidence-first Agnes Harness plugin for before-and-after research data.",
+  "private": true,
+  "type": "module",
+  "exports": "./plugin/index.mjs",
+  "files": [
+    "plugin/**",
+    "scripts/run_stats.py",
+    "schemas/**",
+    "skills/**",
+    "workflow/**",
+    "docs/**",
+    "examples/**",
+    "evals/**",
+    "requirements.txt",
+    "README.md"
+  ],
+  "agnes": {
+    "plugins": [
+      {
+        "export": "researchEvidenceAgent",
+        "id": "ext:research-evidence-agent/evidence-adjudication",
+        "runtime": "in-process",
+        "inject": ["extension", "skills"]
+      }
+    ],
+    "clientDescriptors": [
+      {
+        "rowId": "ext:research-evidence-agent/evidence-adjudication",
+        "path": "./plugin/agnes.client.json"
+      }
+    ]
+  }
+}

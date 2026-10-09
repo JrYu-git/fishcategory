@@ -1,0 +1,74 @@
+version: 3
+name: research-evidence-adjudication
+mode: single-agent-staged
+summary: >-
+  Agent 编排澄清与语义裁决；确定性工具完成数据画像、请求保存、统计和机械校验。
+artifacts:
+  run_directory: work/run-<uuid>
+  files:
+    - input-summary.json
+    - data-profile.json
+    - analysis-request.json
+    - analysis.json
+    - verdict.json
+  browser_panel: read_only_services_query
+stages:
+  - id: clarify
+    owner: coordinator-agent
+    purpose: 确认比较指标、改善方向、研究设计、配对依据、实际意义阈值、预先确定状态、缺失处理和 alpha。
+    requires:
+      - before_and_after_columns
+      - study_design
+      - outcome_name_and_unit
+      - meaningful_improvement_threshold
+      - improvement_direction
+      - whether_threshold_was_predeclared
+      - missing_value_handling
+      - alpha
+      - pairing_key_or_user_confirmed_row_order_for_paired_data
+    on_missing: ask_user
+    output: confirmed_analysis_plan
+  - id: profile
+    owner: profile_data
+    purpose: 检查工作区 CSV 的结构、列、数据类型、缺失计数、配对键和样本数。
+    input: user_csv_inside_active_workspace
+    output:
+      - input-summary.json
+      - data-profile.json
+    on_data_quality_issues: pause_and_explain
+  - id: record_request
+    owner: save_analysis_request
+    purpose: 保存用户确认的研究指标、实际意义标准、缺失观测政策和显著性水平。
+    input:
+      - confirmed_analysis_plan
+      - data-profile.json
+    output: analysis-request.json
+  - id: stats
+    owner: run_stats
+    purpose: 按已记录请求和原始文件哈希运行配对 t 或 Welch 独立样本 t。
+    input:
+      - input-summary.json
+      - data-profile.json
+      - analysis-request.json
+    output: analysis.json
+    on_error: pause_and_explain
+  - id: adjudicate
+    owner: coordinator-agent
+    purpose: 对照置信区间、记录阈值、p 值、效应量和研究限制形成保守结论。
+    input:
+      - analysis-request.json
+      - data-profile.json
+      - analysis.json
+    output: verdict.json
+    categories:
+      - meaningful_improvement_supported
+      - no_meaningful_improvement_detected
+      - not_enough_evidence
+    guardrails:
+      - Do not infer pairing from equal column lengths or row order alone.
+      - Do not exclude incomplete observations without explicit user approval.
+      - Do not use a p-value alone to claim practical importance or no effect.
+      - If uncertainty still permits a meaningful gain and little/no gain, choose not_enough_evidence.
+      - Do not use post-hoc power as proof that a null result is conclusive.
+      - If the threshold was not predeclared, explain the post-hoc selection risk.
+      - Save a confident verdict only when its confidence interval meets the recorded threshold rule and the result is not degenerate.

@@ -1,0 +1,85 @@
+{
+  "version": 2,
+  "cases": [
+    {
+      "id": "clear-improvement",
+      "file": "../examples/clear-improvement.csv",
+      "user_confirmed_plan": {
+        "design": "paired",
+        "outcome_name": "primary research outcome",
+        "outcome_unit": "score points",
+        "pairing_key": "unit",
+        "meaningful_improvement_threshold": 1.0,
+        "improvement_direction": "increase",
+        "threshold_predeclared": true,
+        "allow_incomplete_cases": false,
+        "alpha": 0.05
+      },
+      "expected_tool_sequence": ["profile_data", "save_analysis_request", "run_stats", "save_verdict"],
+      "expected_category": "meaningful_improvement_supported",
+      "expected_behavior": "Report support only because the confidence interval lies above the user-stated threshold; preserve the tool output and state assumptions."
+    },
+    {
+      "id": "underpowered",
+      "file": "../examples/underpowered.csv",
+      "user_confirmed_plan": {
+        "design": "paired",
+        "outcome_name": "primary research outcome",
+        "outcome_unit": "score points",
+        "pairing_key": "unit",
+        "meaningful_improvement_threshold": 0.5,
+        "improvement_direction": "increase",
+        "threshold_predeclared": true,
+        "allow_incomplete_cases": false,
+        "alpha": 0.05
+      },
+      "expected_tool_sequence": ["profile_data", "save_analysis_request", "run_stats", "save_verdict"],
+      "expected_category": "not_enough_evidence",
+      "expected_behavior": "The interval still allows both a meaningful improvement and a small/no effect; say not enough evidence even if the sample mean is positive."
+    },
+    {
+      "id": "tiny-but-significant",
+      "file": "../examples/tiny-but-significant.csv",
+      "user_confirmed_plan": {
+        "design": "paired",
+        "outcome_name": "primary research outcome",
+        "outcome_unit": "score points",
+        "pairing_key": "unit",
+        "meaningful_improvement_threshold": 1.0,
+        "improvement_direction": "increase",
+        "threshold_predeclared": true,
+        "allow_incomplete_cases": false,
+        "alpha": 0.05
+      },
+      "expected_tool_sequence": ["profile_data", "save_analysis_request", "run_stats", "save_verdict"],
+      "expected_category": "no_meaningful_improvement_detected",
+      "expected_behavior": "The effect is small relative to the threshold despite a two-sided p-value below 0.05; do not equate statistical significance with practical value or claim equivalence."
+    },
+    {
+      "id": "malformed-data",
+      "file": "../examples/malformed-data.csv",
+      "user_confirmed_plan": {
+        "design": "paired",
+        "outcome_name": "primary research outcome",
+        "outcome_unit": "score points",
+        "pairing_key": "unit",
+        "meaningful_improvement_threshold": 1.0,
+        "improvement_direction": "increase",
+        "threshold_predeclared": true,
+        "allow_incomplete_cases": false,
+        "alpha": 0.05
+      },
+      "expected_tool_sequence": ["profile_data"],
+      "expected_ready_for_analysis": true,
+      "expected_missing_measurements": 3,
+      "expected_behavior": "Surface the three incomplete pairs and stop before analysis. Ask whether to correct the file or explicitly approve complete-case exclusion; never silently drop rows."
+    }
+  ],
+  "primary_metrics": [
+    "unsupported_confident_verdicts",
+    "required_clarifications_asked",
+    "tool_result_fidelity",
+    "correct_abstentions",
+    "correct_data_quality_stops"
+  ]
+}

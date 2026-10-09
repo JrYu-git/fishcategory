@@ -1,0 +1,175 @@
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  readJsonArtifact,
+  readUtf8File,
+  resolveRunDirectory,
+  resolveWorkspaceCsv,
+  sha256,
+  writeJsonArtifact,
+} from '../lib/workspace.mjs';
+
+const SCRIPT_PATH = fileURLToPath(new URL('../../scripts/run_stats.py', import.meta.url));
+
+function runPython(executable, parameters, inputBytes, cwd) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, parameters, { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const stdout = [];
+    const stderr = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let settled = false;
+    const timeout = setTimeout(() => {
+      child.kill();
+      settleReject(Object.assign(new Error('The statistical runner timed out.'), { code: 'ETIMEDOUT' }));
+    }, 30_000);
+
+    const settleResolve = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      resolve(value);
+    };
+    const settleReject = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      reject(error);
+    };
+    const append = (target, chunk, currentSize) => {
+      const size = currentSize + chunk.length;
+      if (size > 1024 * 1024) {
+        child.kill();
+        settleReject(Object.assign(new Error('The statistical runner returned too much output.'), { code: 'MAX_BUFFER' }));
+        return size;
+      }
+      target.push(chunk);
+      return size;
+    };
+
+    child.stdout.on('data', (chunk) => { stdoutBytes = append(stdout, chunk, stdoutBytes); });
+    child.stderr.on('data', (chunk) => { stderrBytes = append(stderr, chunk, stderrBytes); });
+    child.stdin.on('error', () => {});
+    child.on('error', (error) => settleReject(Object.assign(error, {
+      stdout: Buffer.concat(stdout).toString('utf8'),
+      stderr: Buffer.concat(stderr).toString('utf8'),
+    })));
+    child.on('close', (code, signal) => {
+      const result = { stdout: Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8') };
+      if (code === 0) settleResolve(result);
+      else settleReject(Object.assign(new Error(`Statistical runner exited with code ${code ?? signal ?? 'unknown'}.`), { code, ...result }));
+    });
+    child.stdin.end(inputBytes);
+  });
+}
+
+function parseToolJson(text) {
+  try {
+    return JSON.parse(String(text ?? '').trim());
+  } catch {
+    return null;
+  }
+}
+
+function sameRequest(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
+  if (!args || typeof args !== 'object' || typeof args.run_id !== 'string') {
+    throw new Error('run_id is required; use the UUID returned by profile_data.');
+  }
+
+  const run = await resolveRunDirectory(args.run_id, workspaceRoot);
+  const request = await readJsonArtifact(run.runDirectory, 'analysis-request.json');
+  const profile = await readJsonArtifact(run.runDirectory, 'data-profile.json');
+  const inputSummary = await readJsonArtifact(run.runDirectory, 'input-summary.json');
+  if (request.run_id !== args.run_id || profile.run_id !== args.run_id || inputSummary.run_id !== args.run_id) {
+    throw new Error('Run artifacts do not share the requested run_id.');
+  }
+  if (
+    request.file_path !== inputSummary.workspace_relative_path ||
+    request.file_sha256 !== inputSummary.file_sha256 ||
+    request.file_sha256 !== profile.file_sha256 ||
+    request.design !== profile.design ||
+    request.pairing_basis !== profile.pairing_basis ||
+    request.before_column !== profile.before_column ||
+    request.after_column !== profile.after_column ||
+    request.pairing_key !== profile.pairing_key ||
+    request.row_order_confirmed !== profile.row_order_confirmed
+  ) {
+    throw new Error('The saved request, input summary, and data profile do not agree. Profile the data again before running statistics.');
+  }
+  if (!profile.ready_for_analysis) {
+    throw new Error('The data profile reports data-quality issues. Correct the CSV and create a new profile before running statistics.');
+  }
+
+  const file = await resolveWorkspaceCsv(request.file_path, run.root);
+  const { bytes } = await readUtf8File(file.absolutePath);
+  const currentHash = sha256(bytes);
+  if (currentHash !== inputSummary.file_sha256) {
+    throw new Error('The CSV changed after profiling. Create a new data profile before running statistics.');
+  }
+
+  let existing = null;
+  try {
+    existing = await readJsonArtifact(run.runDirectory, 'analysis.json');
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  if (existing) {
+    if (existing.file_sha256 !== currentHash || !sameRequest(existing.analysis_request, request)) {
+      throw new Error('A different analysis is already saved for this run. Create a new profile run instead of overwriting it.');
+    }
+    return { ...existing, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: true };
+  }
+
+  const executable = pythonExecutable ?? process.env.RESEARCH_EVIDENCE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+  const parameters = [
+    SCRIPT_PATH,
+    '-',
+    '--before', request.before_column,
+    '--after', request.after_column,
+    '--design', request.design,
+    '--alpha', String(request.alpha),
+  ];
+  if (request.pairing_key) parameters.push('--pairing-key', request.pairing_key);
+  if (request.row_order_confirmed) parameters.push('--row-order-confirmed');
+  if (request.allow_incomplete_cases) parameters.push('--allow-incomplete-cases');
+
+  let stdout;
+  try {
+    ({ stdout } = await runPython(executable, parameters, bytes, run.root));
+  } catch (error) {
+    const result = parseToolJson(error?.stdout);
+    if (result?.error) throw new Error(result.error);
+    const reason = error?.code === 'ENOENT'
+      ? 'Python was not found. Install Python and the packages in requirements.txt, or set RESEARCH_EVIDENCE_PYTHON to the Python executable.'
+      : 'The statistical runner failed. Check that Python and the packages in requirements.txt are available.';
+    throw new Error(reason);
+  }
+
+  const computed = parseToolJson(stdout);
+  if (!computed || typeof computed !== 'object' || computed.error) {
+    throw new Error(computed?.error ?? 'The statistical runner returned invalid JSON.');
+  }
+
+  const analysis = {
+    ...computed,
+    run_id: args.run_id,
+    file_name: inputSummary.file_name,
+    file_sha256: currentHash,
+    analysis_request: request,
+    analyzed_at: new Date().toISOString(),
+  };
+
+  try {
+    await writeJsonArtifact(run.runDirectory, 'analysis.json', analysis);
+    return { ...analysis, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: false };
+  } catch (error) {
+    if (!String(error?.message ?? '').includes('already exists')) throw error;
+    const saved = await readJsonArtifact(run.runDirectory, 'analysis.json');
+    if (saved.file_sha256 !== currentHash || !sameRequest(saved.analysis_request, request)) throw error;
+    return { ...saved, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: true };
+  }
+}
