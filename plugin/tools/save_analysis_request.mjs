@@ -1,4 +1,5 @@
 import {
+  RUN_ID_PATTERN,
   readJsonArtifact,
   resolveRunDirectory,
   writeJsonArtifact,
@@ -36,6 +37,7 @@ async function readOptionalArtifact(runDirectory, fileName) {
 
 export async function saveAnalysisRequest(args, { workspaceRoot } = {}) {
   validateArgs(args);
+  if (!RUN_ID_PATTERN.test(args.run_id)) throw new Error('run_id must be the exact UUID returned by a successful profile_data result.');
   const run = await resolveRunDirectory(args.run_id, workspaceRoot);
   const profile = await readJsonArtifact(run.runDirectory, 'data-profile.json');
   const inputSummary = await readJsonArtifact(run.runDirectory, 'input-summary.json');

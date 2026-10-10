@@ -1,6 +1,7 @@
 import { createElement as h, useState } from 'react';
 
 const SERVICE = 'evidence.adjudication';
+const RUN_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 function valueText(value) {
   return value === null || value === undefined ? '未提供' : String(value);
@@ -26,6 +27,10 @@ function AdjudicationPanel({ services, label }) {
       setError('请输入 profile_data 返回的 run_id。');
       return;
     }
+    if (!RUN_ID_PATTERN.test(requestedId)) {
+      setError('run_id 格式不正确，请粘贴 profile_data 成功返回的完整 UUID。');
+      return;
+    }
     if (!services?.call) {
       setError('当前会话的只读服务不可用。');
       return;
@@ -36,8 +41,9 @@ function AdjudicationPanel({ services, label }) {
     try {
       const result = await services.call(SERVICE, { run_id: requestedId });
       setSnapshot(result);
-    } catch {
-      setError('读取失败。请确认插件和服务已启用，并检查 run_id。');
+    } catch (error) {
+      const message = error && typeof error.message === 'string' ? error.message.slice(0, 300) : '';
+      setError(message ? `读取失败：${message}` : '读取失败。请确认插件和只读服务已启用，并检查 run_id。');
     } finally {
       setLoading(false);
     }

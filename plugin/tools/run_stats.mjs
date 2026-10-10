@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import {
   readJsonArtifact,
   readUtf8File,
@@ -9,7 +10,10 @@ import {
   writeJsonArtifact,
 } from '../lib/workspace.mjs';
 
-const SCRIPT_PATH = fileURLToPath(new URL('../../scripts/run_stats.py', import.meta.url));
+const DEFAULT_SCRIPT_PATH = fileURLToPath(new URL('../../scripts/run_stats.py', import.meta.url));
+const SCRIPT_PATH = process.env.RESEARCH_EVIDENCE_STATS_SCRIPT
+  ? resolve(process.env.RESEARCH_EVIDENCE_STATS_SCRIPT)
+  : DEFAULT_SCRIPT_PATH;
 
 function runPython(executable, parameters, inputBytes, cwd) {
   return new Promise((resolve, reject) => {

@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { classifyCell, isMissingValue, parseCsv } from '../lib/csv.mjs';
 import {
   createRunDirectory,
@@ -197,17 +198,30 @@ export async function profileData(args, { workspaceRoot } = {}) {
     inspected_at: inspectedAt,
   };
 
-  await writeJsonArtifact(run.runDirectory, 'input-summary.json', {
-    run_id: run.runId,
-    file_name: file.fileName,
-    workspace_relative_path: file.relativePath,
-    file_size_bytes: bytes.length,
-    file_sha256: fileHash,
-    row_count: dataRows.length,
-    inspected_at: inspectedAt,
-    source_csv_copied: false,
-  });
-  await writeJsonArtifact(run.runDirectory, 'data-profile.json', profile);
+  try {
+    await writeJsonArtifact(run.runDirectory, 'input-summary.json', {
+      run_id: run.runId,
+      file_name: file.fileName,
+      workspace_relative_path: file.relativePath,
+      file_size_bytes: bytes.length,
+      file_sha256: fileHash,
+      row_count: dataRows.length,
+      inspected_at: inspectedAt,
+      source_csv_copied: false,
+    });
+    await writeJsonArtifact(run.runDirectory, 'data-profile.json', profile);
+  } catch (error) {
+    try {
+      await rm(run.runDirectory, { recursive: true, force: true });
+    } catch (cleanupError) {
+      const message = error instanceof Error ? error.message : String(error);
+      const wrapped = new Error(`Could not save the complete data profile: ${message}. A partial run may remain at ${run.relativeDirectory}.`, { cause: error });
+      wrapped.code = 'PROFILE_ARTIFACT_WRITE_FAILED';
+      wrapped.cleanupError = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+      throw wrapped;
+    }
+    throw error;
+  }
 
   return { ...profile, artifact_directory: run.relativeDirectory };
 }

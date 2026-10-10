@@ -35,10 +35,18 @@ export async function resolveWorkspaceCsv(filePath, workspaceRoot) {
   const unresolvedPath = path.isAbsolute(filePath)
     ? path.resolve(filePath)
     : path.resolve(root, filePath);
-  const canonicalPath = await realpath(unresolvedPath);
+  let canonicalPath;
+  try {
+    canonicalPath = await realpath(unresolvedPath);
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw new Error(`CSV file was not found: "${filePath}". Put it inside the active workspace and pass a workspace-relative path, such as "examples/study.csv".`);
+    }
+    throw error;
+  }
 
   if (!pathIsWithin(root, canonicalPath)) {
-    throw new Error('The CSV path resolves outside the active workspace.');
+    throw new Error('The CSV path resolves outside the active workspace. Copy the CSV into the workspace and pass its workspace-relative path.');
   }
   if (path.extname(canonicalPath).toLocaleLowerCase('en-US') !== '.csv') {
     throw new Error('Only .csv files are supported.');

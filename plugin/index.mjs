@@ -12,6 +12,7 @@ const string = (description, options = {}) => ({
   type: 'string',
   description,
   ...(options.maxLength === undefined ? {} : { maxLength: options.maxLength }),
+  ...(options.pattern === undefined ? {} : { pattern: options.pattern }),
   ...(options.enum === undefined ? {} : { enum: options.enum }),
 });
 
@@ -26,6 +27,8 @@ const number = (description, options = {}) => ({
 });
 
 const boolean = (description) => ({ [KIND]: 'Boolean', type: 'boolean', description });
+
+const RUN_ID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 
 const stringArray = (description) => ({
   [KIND]: 'Array',
@@ -53,7 +56,7 @@ const profileParameters = object({
 });
 
 const analysisRequestParameters = object({
-  run_id: string('Run UUID returned by profile_data.', { maxLength: 36 }),
+  run_id: string('Exact UUID returned by a successful profile_data result. Do not create or guess a run ID.', { maxLength: 36, pattern: RUN_ID_PATTERN }),
   outcome_name: string('User-confirmed name of the primary outcome.', { maxLength: 256 }),
   outcome_unit: string('User-confirmed outcome and practical threshold unit.', { maxLength: 128 }),
   meaningful_improvement_threshold: number('Smallest practically meaningful improvement, as a positive number in outcome units.', { exclusiveMinimum: 0 }),
@@ -64,11 +67,11 @@ const analysisRequestParameters = object({
 });
 
 const runParameters = object({
-  run_id: string('Run UUID returned by profile_data and linked to a saved analysis request.', { maxLength: 36 }),
+  run_id: string('Exact UUID returned by a successful profile_data result and linked to a saved analysis request.', { maxLength: 36, pattern: RUN_ID_PATTERN }),
 });
 
 const verdictParameters = object({
-  run_id: string('Run UUID returned by profile_data.', { maxLength: 36 }),
+  run_id: string('Exact UUID returned by a successful profile_data result. Do not create or guess a run ID.', { maxLength: 36, pattern: RUN_ID_PATTERN }),
   category: string('Evidence verdict category.', { enum: [
     'meaningful_improvement_supported',
     'no_meaningful_improvement_detected',
@@ -85,6 +88,27 @@ function toolResult(structured) {
     content: [{ type: 'text', text: JSON.stringify(structured, null, 2) }],
     structured,
   };
+}
+
+function toolErrorResult(toolName, error) {
+  const rawMessage = error && typeof error.message === 'string' ? error.message : String(error);
+  const message = rawMessage.slice(0, 2000);
+  const rawCode = error && typeof error.code === 'string' ? error.code : 'TOOL_EXECUTION_FAILED';
+  const code = /^[A-Za-z0-9_.:-]{1,64}$/u.test(rawCode) ? rawCode : 'TOOL_EXECUTION_FAILED';
+  const structured = { error: { tool: toolName, code, message } };
+  return {
+    content: [{ type: 'text', text: `${toolName} failed (${code}): ${message}` }],
+    isError: true,
+    structured,
+  };
+}
+
+async function executeTool(toolName, action) {
+  try {
+    return toolResult(await action());
+  } catch (error) {
+    return toolErrorResult(toolName, error);
+  }
 }
 
 function toolMeta(replay) {
@@ -219,41 +243,41 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'profile_data',
-      description: 'Create a data-quality profile for a workspace CSV, including column counts, pairing keys, missing values, non-numeric values, and an input hash.',
+      description: 'Create a data-quality profile for a CSV inside the active workspace. Prefer a workspace-relative path; absolute paths outside the active workspace are rejected. A successful result returns the run_id required by every later tool.',
       parameters: profileParameters,
       meta: toolMeta('never'),
       async execute(args) {
-        return toolResult(await profileData(args, { workspaceRoot: agnes.ctx.info.cwd }));
+        return executeTool('profile_data', () => profileData(args, { workspaceRoot: agnes.ctx.info.cwd }));
       },
     });
 
     agnes.registerTool({
       name: 'save_analysis_request',
-      description: 'Record the user-confirmed outcome, practical threshold, missing-case policy, and test alpha for a data profile.',
+      description: 'Record the user-confirmed outcome, practical threshold, missing-case policy, and test alpha. Call only with the exact UUID returned by a successful profile_data result.',
       parameters: analysisRequestParameters,
       meta: toolMeta('idempotent'),
       async execute(args) {
-        return toolResult(await saveAnalysisRequest(args, { workspaceRoot: agnes.ctx.info.cwd }));
+        return executeTool('save_analysis_request', () => saveAnalysisRequest(args, { workspaceRoot: agnes.ctx.info.cwd }));
       },
     });
 
     agnes.registerTool({
       name: 'run_stats',
-      description: 'Run the deterministic paired t-test or Welch independent t-test using a saved request and its unchanged profiled CSV.',
+      description: 'Run the deterministic paired t-test or Welch independent t-test using a saved request and unchanged profiled CSV. Call only with the exact UUID returned by a successful profile_data result.',
       parameters: runParameters,
       meta: toolMeta('idempotent'),
       async execute(args) {
-        return toolResult(await runStats(args, { workspaceRoot: agnes.ctx.info.cwd }));
+        return executeTool('run_stats', () => runStats(args, { workspaceRoot: agnes.ctx.info.cwd }));
       },
     });
 
     agnes.registerTool({
       name: 'save_verdict',
-      description: 'Save a structured evidence verdict; the tool checks the recorded confidence interval against the recorded practical threshold and rejects degenerate results for confident categories.',
+      description: 'Save a structured evidence verdict; the tool checks the recorded confidence interval against the recorded practical threshold. Call only with the exact UUID returned by a successful profile_data result.',
       parameters: verdictParameters,
       meta: toolMeta('idempotent'),
       async execute(args) {
-        return toolResult(await saveVerdict(args, { workspaceRoot: agnes.ctx.info.cwd }));
+        return executeTool('save_verdict', () => saveVerdict(args, { workspaceRoot: agnes.ctx.info.cwd }));
       },
     });
 

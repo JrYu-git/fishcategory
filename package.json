@@ -1,13 +1,15 @@
 {
   "name": "research-evidence-agent",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A cautious evidence-first Agnes Harness plugin for before-and-after research data.",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "exports": "./plugin/index.mjs",
   "files": [
     "plugin/**",
     "scripts/run_stats.py",
+    "scripts/run_stats_portable.py",
     "schemas/**",
     "skills/**",
     "workflow/**",
