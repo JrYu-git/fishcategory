@@ -1,7 +1,7 @@
 {
   "name": "research-evidence-agent",
-  "version": "0.5.0",
-  "description": "A cautious evidence-first Agnes Harness plugin for before-and-after research data.",
+  "version": "0.5.1",
+  "description": "A cautious evidence-first Agnes Harness plugin for paired and two-group independent research data.",
   "private": true,
   "license": "MIT",
   "type": "module",

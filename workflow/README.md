@@ -56,3 +56,9 @@ work/run-<id>/
 ## 暂不支持
 
 多指标自动筛选与校正、重复测量模型、缺失机制建模、异常值自动处理、稳健/非参数检验、因果推断、等效性检验，以及独立多 Agent 编排。
+
+## 独立两组 CSV 的结构
+
+独立样本当前按两列宽格式读取，例如 control 与 training。两列必须代表不同且互不重叠的实验单位；每行只用于表格排列，行序不建立匹配。调用画像时使用 design=independent、before_column=control、after_column=training、pairing_key 为空、row_order_confirmed=false。输出中的均值差定义为 training 减 control。
+
+两组样本数相等时，每行都填入两组的一名受试者。样本数不相等时，较短列会出现空白；系统把这些空白记录为缺失值，并在明确授权完整案例排除前阻止统计。不能为凑齐行数复制观测值。三组及以上比较、长格式 group/value 数据和组内重复测量当前不支持。
