@@ -99,6 +99,11 @@ const runParameters = object({
   run_id: string('Exact UUID returned by a successful profile_data result and linked to a saved analysis request.', { maxLength: 36, pattern: RUN_ID_PATTERN }),
 });
 
+const recentRunsParameters = object({
+  limit: { [KIND]: 'Integer', type: 'integer', description: 'Maximum number of recent run summaries to return (1–100; default 10).', minimum: 1, maximum: 100 },
+  offset: { [KIND]: 'Integer', type: 'integer', description: 'Zero-based page offset; use next_offset from the previous response. Maximum 10,000.', minimum: 0, maximum: 10000 },
+}, []);
+
 const controlledPrepostParameters = object({
   file_path: string('Long-format source CSV inside the active workspace.', { maxLength: 4096 }),
   unit_column: string('Participant or experimental-unit ID column.', { maxLength: 256 }),
@@ -556,8 +561,8 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'list_recent_runs',
-      description: 'Recover run IDs from the latest saved analysis artifacts in the active workspace when a previous tool result was lost. Returns at most 10 run summaries and does not read CSV contents.',
-      parameters: object({}),
+      description: 'Recover run IDs from saved analysis artifacts in the active workspace when a previous tool result was lost. Returns paginated summaries (default 10, max 100 per page), a total count, and a next offset; it does not read CSV contents.',
+      parameters: recentRunsParameters,
       meta: toolMeta('never'),
       async execute(args) {
         return executeTool('list_recent_runs', () => listRecentRuns(args, { workspaceRoot: agnes.ctx.info.cwd }));

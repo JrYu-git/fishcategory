@@ -8,6 +8,9 @@ import {
 } from '../lib/workspace.mjs';
 
 const ARTIFACTS = ['data-profile.json', 'input-summary.json', 'analysis-request.json', 'analysis.json', 'verdict.json', 'input-snapshot.json', 'input-snapshot.csv'];
+const DEFAULT_LIMIT = 10;
+const MAX_LIMIT = 100;
+const MAX_OFFSET = 10_000;
 
 async function readOptional(runDirectory, name) {
   try {
@@ -28,7 +31,31 @@ async function existsAsFile(directory, name) {
   }
 }
 
-export async function listRecentRuns(_args, { workspaceRoot } = {}) {
+function pagination(args) {
+  const limit = args?.limit ?? DEFAULT_LIMIT;
+  const offset = args?.offset ?? 0;
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+    throw new Error(`limit must be an integer from 1 to ${MAX_LIMIT}.`);
+  }
+  if (!Number.isInteger(offset) || offset < 0 || offset > MAX_OFFSET) {
+    throw new Error(`offset must be an integer from 0 to ${MAX_OFFSET}.`);
+  }
+  return { limit, offset };
+}
+
+function pageMetadata(totalCount, limit, offset) {
+  const hasMore = offset + limit < totalCount;
+  return {
+    total_count: totalCount,
+    limit,
+    offset,
+    has_more: hasMore,
+    next_offset: hasMore ? offset + limit : null,
+  };
+}
+
+export async function listRecentRuns(args = {}, { workspaceRoot } = {}) {
+  const { limit, offset } = pagination(args);
   const root = await resolveWorkspaceRoot(workspaceRoot);
   const requestedWorkDirectory = path.join(root, 'work');
   let workDirectory;
@@ -38,7 +65,7 @@ export async function listRecentRuns(_args, { workspaceRoot } = {}) {
     if (!pathIsWithin(root, workDirectory)) throw new Error('The work directory resolves outside the active workspace.');
     entries = await readdir(workDirectory, { withFileTypes: true });
   } catch (error) {
-    if (error?.code === 'ENOENT') return { runs: [], limit: 10 };
+    if (error?.code === 'ENOENT') return { runs: [], ...pageMetadata(0, limit, offset) };
     throw error;
   }
 
@@ -51,10 +78,12 @@ export async function listRecentRuns(_args, { workspaceRoot } = {}) {
     if (!runStat.isDirectory()) continue;
     candidates.push({ runId: match[1], runDirectory, updatedAt: runStat.mtime.toISOString() });
   }
-  candidates.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
+  candidates.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt) || left.runId.localeCompare(right.runId));
 
+  const totalCount = candidates.length;
+  const selectedCandidates = candidates.slice(offset, offset + limit);
   const runs = [];
-  for (const candidate of candidates.slice(0, 10)) {
+  for (const candidate of selectedCandidates) {
     const { runId, runDirectory, updatedAt } = candidate;
     const artifactFiles = Object.fromEntries(await Promise.all(ARTIFACTS.map(async (name) => [name, await existsAsFile(runDirectory, name)])));
     const profile = await readOptional(runDirectory, 'data-profile.json');
@@ -95,5 +124,5 @@ export async function listRecentRuns(_args, { workspaceRoot } = {}) {
     });
   }
 
-  return { runs, limit: 10 };
+  return { runs, ...pageMetadata(totalCount, limit, offset) };
 }
