@@ -10,9 +10,9 @@ const designLabels = {
   paired: '配对前后测', independent: '两组独立样本', controlled_prepost: '对照组前后测',
 };
 const verdictLabels = {
-  meaningful_improvement_supported: '支持有实际意义的改善',
-  no_meaningful_improvement_detected: '未检测到有实际意义的改善',
-  not_enough_evidence: '证据不足以裁决',
+  meaningful_improvement_supported: '支持达到实际意义标准',
+  no_meaningful_improvement_detected: '未发现达到阈值的改善',
+  not_enough_evidence: '证据不足，暂不能判断',
 };
 const colors = { before: '#8ab4ff', after: '#62e4c4', difference: '#ffbd74' };
 
@@ -62,6 +62,90 @@ function appendList(parent, title, items, className = '') {
   const list = element('ul');
   for (const value of items) list.append(element('li', '', value));
   block.append(list);
+  parent.append(block);
+}
+
+function decisionInterpretations(request, analysis, verdict) {
+  const interval = analysis?.mean_difference_ci;
+  const threshold = request?.meaningful_improvement_threshold;
+  const confidence = Math.round((finite(analysis?.confidence_level) ? analysis.confidence_level : 0.95) * 100);
+  const direction = request?.improvement_direction;
+  const directionLabel = direction === 'decrease' ? '下降' : direction === 'increase' ? '上升' : '未明确';
+  const estimate = analysis?.mean_difference_after_minus_before;
+  const validInterval = Array.isArray(interval) && interval.length === 2 && interval.every(finite);
+  const validThreshold = finite(threshold) && threshold >= 0;
+
+  if (!validInterval || !validThreshold || !['increase', 'decrease'].includes(direction)) {
+    return {
+      professional: '当前记录缺少有效的置信区间、预设阈值或改善方向，工作台无法自动生成数值解释。请检查分析计划和统计结果。',
+      plain: '现在还缺少判断所需的关键数字，先核对分析计划和统计结果，再解读这项裁决。',
+    };
+  }
+
+  const lower = Math.min(...interval);
+  const upper = Math.max(...interval);
+  const delta = direction === 'increase' ? threshold : -threshold;
+  const unitText = unit(request);
+  const intervalText = `${confidence}% 置信区间 [${fmt(lower)}, ${fmt(upper)}]${unitText}`;
+  const estimateText = finite(estimate) ? `估计均值差为 ${fmt(estimate)}${unitText}；` : '';
+  const thresholdText = `预设的${directionLabel}改善阈值 δ 为 ${fmt(threshold)}${unitText}`;
+  const category = verdict?.category;
+
+  if (!verdict) {
+    return {
+      professional: `${estimateText}${intervalText}。${thresholdText}。统计结果已保存，但裁决尚未保存，因此目前没有正式的阈值判断。`,
+      plain: '数值已经算出，但“是否达到预先设定的实际意义标准”还没有保存结论。',
+    };
+  }
+
+  if (category === 'meaningful_improvement_supported') {
+    const intervalBeyondThreshold = direction === 'increase' ? lower > delta : upper < delta;
+    if (intervalBeyondThreshold) {
+      const professionalRelation = direction === 'increase'
+        ? `置信区间下限 ${fmt(lower)} 高于阈值 ${fmt(threshold)}${unitText}`
+        : `置信区间上限 ${fmt(upper)} 低于下降界线 −δ（${fmt(-threshold)}${unitText}）`;
+      return {
+        professional: `${estimateText}${intervalText}。${thresholdText}。${professionalRelation}，整个区间都落在预设的有意义改善范围内；按本次规则，结果支持改善幅度超过该标准。`,
+        plain: `即使按区间中较保守的一端来看，改善幅度仍超过你事先设定的门槛。因此，这份数据支持“改善达到了实际意义标准”。`,
+      };
+    }
+  }
+
+  if (category === 'no_meaningful_improvement_detected') {
+    const excludesThreshold = direction === 'increase' ? upper < threshold : lower > -threshold;
+    if (excludesThreshold) {
+      const professionalRelation = direction === 'increase'
+        ? `区间上限 ${fmt(upper)} 低于改善阈值 ${fmt(threshold)}${unitText}`
+        : `区间下限 ${fmt(lower)} 高于下降界线 −δ（${fmt(-threshold)}${unitText}）`;
+      return {
+        professional: `${estimateText}${intervalText}。${thresholdText}。${professionalRelation}，区间排除了达到该阈值的目标方向改善；这不构成“效应为零”或“等效”的证明。`,
+        plain: `目前没有证据表明改善大到超过预设门槛。不过，小于门槛的改善、没有变化或朝相反方向变化仍有可能；这不等于证明完全无效。`,
+      };
+    }
+  }
+
+  if (category === 'not_enough_evidence') {
+    const crossesThreshold = direction === 'increase'
+      ? lower <= threshold && upper >= threshold
+      : lower <= -threshold && upper >= -threshold;
+    const professionalResult = crossesThreshold
+      ? '置信区间跨过预设阈值，既不能确认改善超过该标准，也不能排除这种可能。'
+      : '当前保存的裁决为证据不足；不能仅凭点估计或 p 值把结果解释为达到或未达到实际意义标准。';
+    return {
+      professional: `${estimateText}${intervalText}。${thresholdText}。${professionalResult}`,
+      plain: '目前的数据还不能给出明确答案：既不能确认效果达到了你设定的门槛，也不能把它当成完全没有效果。',
+    };
+  }
+
+  return {
+    professional: `${estimateText}${intervalText}。${thresholdText}。保存的裁决类别与上述数值关系需要复核，请查看完整裁决记录。`,
+    plain: '这条记录的结论和统计数字可能对不上，先查看完整裁决记录并复核后再引用。',
+  };
+}
+
+function appendDecisionExplanation(parent, title, text, variant) {
+  const block = element('section', `decision-explanation ${variant}`);
+  block.append(element('h3', '', title), element('p', '', text));
   parent.append(block);
 }
 
@@ -296,25 +380,38 @@ function renderProfile(profile, request, analysis) {
 function renderDecision(snapshot, request, analysis, verdict) {
   const card = byId('decision-card');
   card.replaceChildren();
-  card.append(cardHeading('EVIDENCE VERDICT', '数据裁决', '将估计区间与预先设定的实际意义标准对照'));
+  card.append(cardHeading('EVIDENCE VERDICT', '数据裁决', '先看统计规则下的专业结论，再看通俗解释；两种说法都依据下方的区间和阈值。'));
   if (!analysis) {
-    card.append(element('div', 'decision-empty', '统计完成后，这里会显示裁决依据。'));
+    card.append(element('div', 'decision-empty', '统计完成后，这里会根据置信区间和预设阈值生成专业解释与通俗说明。'));
     return;
   }
+  const explanations = decisionInterpretations(request, analysis, verdict);
   if (!verdict) {
     card.append(element('span', 'decision-category pending', '尚未保存裁决'));
-    appendParagraph(card, '统计结果已保存。请让对话中的 Agent 按照预先确认的阈值完成裁决，然后刷新本页。', 'decision-summary');
   } else {
     const category = element('span', `decision-category ${verdict.category || ''}`, verdictLabels[verdict.category] || verdict.category || '裁决已保存');
     card.append(category);
-    appendParagraph(card, verdict.summary, 'decision-summary');
+  }
+  const explanationGrid = element('div', 'decision-explanations');
+  appendDecisionExplanation(explanationGrid, '专业解释', explanations.professional, 'professional-explanation');
+  appendDecisionExplanation(explanationGrid, '通俗说明', explanations.plain, 'plain-explanation');
+  card.append(explanationGrid);
+  if (verdict) {
     appendList(card, '裁决依据', verdict.reasons, 'text-list');
-    appendList(card, '局限', verdict.limitations, 'text-list warning-list');
+    appendList(card, '研究局限', verdict.limitations, 'text-list warning-list');
     if (verdict.next_step) {
       const next = element('div', 'next-step');
       next.append(element('span', 'eyebrow', '建议下一步'), element('p', '', verdict.next_step));
       card.append(next);
     }
+    if (verdict.summary) {
+      const record = element('details', 'decision-record');
+      record.append(element('summary', '', '查看 Agent 保存的裁决摘要'));
+      appendParagraph(record, verdict.summary, 'decision-record-summary');
+      card.append(record);
+    }
+  } else {
+    appendParagraph(card, '统计结果已保存。请让对话中的 Agent 按照预先确认的阈值完成裁决，然后刷新本页。', 'decision-summary');
   }
   const ci = analysis.mean_difference_ci;
   const threshold = request?.meaningful_improvement_threshold;
@@ -326,8 +423,9 @@ function renderDecision(snapshot, request, analysis, verdict) {
       ? upper < thresholdInObservedDirection ? '整体超过下降阈值' : lower > thresholdInObservedDirection ? '区间整体未达到下降阈值' : '区间跨越下降阈值'
       : lower > thresholdInObservedDirection ? '整体超过上升阈值' : upper < thresholdInObservedDirection ? '区间整体未达到上升阈值' : '区间跨越上升阈值';
     const compare = element('div', 'threshold-compare');
-    compare.append(element('span', 'eyebrow', '区间与阈值'), element('strong', '', relation));
-    compare.append(element('span', '', `95% CI [${fmt(lower)}, ${fmt(upper)}]${unit(request)} · 阈值 ${fmt(threshold)}${unit(request)}`));
+    compare.append(element('span', 'eyebrow', '数字依据'), element('strong', '', relation));
+    compare.append(element('span', '', `${Math.round((analysis.confidence_level || 0.95) * 100)}% 置信区间 [${fmt(lower)}, ${fmt(upper)}]${unit(request)} · 预设阈值 ${fmt(threshold)}${unit(request)}`));
+    compare.append(element('span', 'threshold-note', '统计显著性和实际意义回答不同问题；本裁决依据置信区间与预设阈值的关系，不单凭 p 值决定。'));
     card.append(compare);
   }
   if (snapshot?.state === 'complete' && verdict?.saved_at) appendParagraph(card, `保存时间：${safeDate(verdict.saved_at)}`, 'saved-at');

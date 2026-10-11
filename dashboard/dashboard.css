@@ -136,11 +136,23 @@ h1 { margin-bottom: 8px; font-size: clamp(26px, 3vw, 36px); font-weight: 650; le
 .decision-category.no_meaningful_improvement_detected { border-color: rgba(255,189,116,.25); background: rgba(255,189,116,.08); color: var(--amber); }
 .decision-category.not_enough_evidence, .decision-category.pending { border-color: rgba(138,180,255,.25); background: rgba(138,180,255,.08); color: var(--blue); }
 .decision-summary { margin: 14px 0 0; color: #d3e1ed; font-size: 11px; line-height: 1.75; }
+.decision-explanations { display: grid; gap: 9px; margin-top: 15px; }
+.decision-explanation { padding: 12px 13px; border: 1px solid var(--line); border-radius: 10px; background: rgba(8,17,30,.42); }
+.decision-explanation.professional-explanation { border-color: rgba(138,180,255,.19); background: rgba(138,180,255,.045); }
+.decision-explanation.plain-explanation { border-color: rgba(98,228,196,.2); background: rgba(98,228,196,.045); }
+.decision-explanation h3 { margin: 0 0 6px; color: var(--blue); font-size: 10px; font-weight: 750; }
+.decision-explanation.plain-explanation h3 { color: var(--mint); }
+.decision-explanation p { margin: 0; color: #c6d5e4; font-size: 10px; line-height: 1.75; }
+.decision-record { margin-top: 13px; border-top: 1px solid var(--line); padding-top: 11px; }
+.decision-record summary { color: var(--muted); font-size: 10px; cursor: pointer; }
+.decision-record summary:hover { color: var(--text); }
+.decision-record-summary { margin: 9px 0 0; color: #bdcddd; font-size: 10px; line-height: 1.7; }
 .decision-empty { padding: 26px 14px; border: 1px dashed var(--line-bright); border-radius: 10px; color: var(--muted); font-size: 11px; text-align: center; }
 .threshold-compare { display: grid; gap: 7px; margin-top: 17px; padding: 12px; border: 1px solid rgba(255,189,116,.16); border-radius: 10px; background: rgba(255,189,116,.045); }
 .threshold-compare .eyebrow { margin: 0; color: var(--amber); }
 .threshold-compare strong { color: #f1d5b2; font-size: 11px; }
 .threshold-compare span:last-child { color: var(--muted); font-size: 9px; }
+.threshold-compare .threshold-note { color: var(--soft); font-size: 9px; line-height: 1.6; }
 .next-step { margin-top: 17px; padding-top: 14px; border-top: 1px solid var(--line); }
 .next-step .eyebrow { margin-bottom: 6px; color: var(--blue); }
 .next-step p { margin: 0; color: #c3d3e3; font-size: 10px; line-height: 1.65; }

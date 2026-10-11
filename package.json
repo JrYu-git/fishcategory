@@ -1,6 +1,6 @@
 {
     "name":  "research-evidence-agent",
-    "version":  "0.9.3",
+    "version":  "0.9.4",
     "description":  "An evidence-first Agnes Harness plugin for paired and independent continuous outcomes, including multi-group Welch analysis, with diagnostics, controlled pre-post comparisons, and safe design gates.",
     "private":  true,
     "license":  "MIT",
