@@ -197,6 +197,47 @@
 .rea-status-pending h3 { color: #d8e5f3; }
 .rea-run-footnote { overflow-wrap: anywhere; color: #70869c; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.61rem; }
 
+.rea-sensitivity-card { display: grid; gap: 0.55rem; border: 1px solid rgba(130, 170, 255, .19); border-radius: 0.78rem; padding: 0.72rem; background: rgba(28, 43, 65, .42); }
+.rea-sensitivity-card h4 { margin: 0; color: #d9e9ff; font-size: 0.78rem; }
+.rea-sensitivity-card > div > p { margin-top: 0.15rem; color: var(--rea-muted); font-size: 0.67rem; }
+.rea-sensitivity-item { display: grid; gap: 0.18rem; border-top: 1px solid rgba(179, 204, 229, .1); padding-top: 0.52rem; }
+.rea-sensitivity-title { display: flex; justify-content: space-between; gap: 0.5rem; color: #e5effa; font-size: 0.72rem; }
+.rea-sensitivity-title span { flex: 0 0 auto; color: var(--rea-accent); font-variant-numeric: tabular-nums; }
+.rea-sensitivity-item > p { margin: 0; overflow-wrap: anywhere; color: var(--rea-muted); font-size: 0.65rem; }
+
+.rea-chart-workbench { display: grid; gap: 0.68rem; border: 1px solid rgba(105, 228, 207, .2); border-radius: 1rem; padding: 0.82rem; background: linear-gradient(150deg, rgba(17, 31, 51, .94), rgba(9, 20, 34, .96)); }
+.rea-chart-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.rea-chart-heading h3 { color: #eaf7ff; font-size: 0.88rem; }
+.rea-chart-heading p { margin-top: 0.1rem; color: var(--rea-muted); font-size: 0.68rem; }
+.rea-chart-kicker { color: var(--rea-accent); font-size: 0.58rem; font-weight: 850; letter-spacing: .14em; }
+.rea-chart-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.3rem; }
+.rea-chart-tabs button { min-width: 0; border: 1px solid rgba(177, 200, 223, .14); border-radius: 0.55rem; padding: 0.42rem 0.26rem; background: rgba(255,255,255,.035); color: #b4c4d5; font-size: 0.65rem; cursor: pointer; }
+.rea-chart-tabs button[aria-selected="true"] { border-color: rgba(105, 228, 207, .55); background: rgba(105, 228, 207, .1); color: #9ff4e3; font-weight: 750; }
+.rea-chart-tabs button:focus-visible { outline: 2px solid #69e4cf; outline-offset: 2px; }
+.rea-chart-tabs button:disabled { cursor: not-allowed; opacity: .45; }
+.rea-chart-content { min-width: 0; border: 1px solid rgba(177, 200, 223, .1); border-radius: 0.72rem; padding: 0.4rem; background: rgba(3, 10, 20, .3); }
+.rea-chart-figure { display: grid; gap: 0.2rem; min-width: 0; }
+.rea-chart-figure svg { display: block; width: 100%; height: auto; overflow: visible; }
+.rea-chart-track { stroke: rgba(170, 193, 215, .18); stroke-width: 1; }
+.rea-chart-zero { stroke: rgba(220, 232, 244, .45); stroke-width: 1; }
+.rea-chart-threshold { stroke: #ffba74; stroke-width: 1.5; stroke-dasharray: 5 4; }
+.rea-chart-interval { stroke: #69e4cf; stroke-width: 7; stroke-linecap: round; }
+.rea-chart-estimate { fill: #f4fffd; stroke: #69e4cf; stroke-width: 2.5; }
+.rea-chart-axis { stroke: rgba(199, 219, 235, .45); stroke-width: 1; }
+.rea-chart-quartile-band { stroke-width: 11; stroke-linecap: round; opacity: .6; }
+.rea-chart-median { stroke-width: 3; }
+.rea-chart-title { fill: #c4d8eb; font-size: 12px; font-weight: 700; }
+.rea-chart-axis-label, .rea-chart-small-value { fill: #8fa5ba; font-size: 10px; font-variant-numeric: tabular-nums; }
+.rea-chart-row-label { fill: #c8d8e7; font-size: 11px; }
+.rea-chart-legend { display: flex; flex-wrap: wrap; gap: 0.3rem 0.75rem; color: #a9bacb; font-size: 0.62rem; }
+.rea-chart-legend span { display: inline-flex; align-items: center; gap: 0.28rem; }
+.rea-chart-legend i { display: inline-block; width: 0.7rem; height: 0.24rem; border-radius: 999px; background: #69e4cf; }
+.rea-chart-legend-estimate { width: 0.46rem !important; height: 0.46rem !important; border-radius: 50% !important; background: #f4fffd !important; box-shadow: 0 0 0 1px #69e4cf; }
+.rea-chart-legend-interval { height: 0.34rem !important; }
+.rea-chart-legend-threshold { height: 0 !important; border-top: 1px dashed #ffba74; background: transparent !important; }
+.rea-chart-caption, .rea-chart-empty { margin: 0; color: var(--rea-muted); font-size: 0.65rem; }
+.rea-chart-empty { padding: 1.25rem 0.55rem; text-align: center; }
+
 .rea-upload-slot { display: grid; gap: 0.35rem; width: 100%; margin-top: 0.45rem; }
 .rea-file-input { display: none !important; }
 .rea-drop-prompt, .rea-attachment-chip {
@@ -249,7 +290,7 @@
 
 @media (max-width: 640px) {
   .rea-panel { min-width: 0; padding: 0.8rem; border-radius: 0.9rem; }
-  .rea-run-card, .rea-result-section, .rea-verdict-card { padding: 0.7rem; }
+  .rea-run-card, .rea-result-section, .rea-verdict-card, .rea-chart-workbench { padding: 0.7rem; }
   .rea-drop-prompt { flex-wrap: wrap; }
   .rea-upload-limit { width: 100%; margin-left: 1.83rem; }
 }

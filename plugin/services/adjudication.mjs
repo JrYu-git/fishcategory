@@ -92,6 +92,8 @@ async function projectAnalysis(analysis, runDirectory, relativeDirectory) {
       reason: record.reason,
     })),
     notes: analysis.notes,
+    sensitivity_analyses: analysis.sensitivity_analyses ?? [],
+    chart_data: analysis.chart_data ?? null,
     provenance: analysis.provenance,
   };
 }

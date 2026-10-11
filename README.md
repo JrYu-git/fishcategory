@@ -6,10 +6,10 @@
 
 - `profile_data` 只接收 CSV 路径、比较列、设计和配对依据；生成不含原始单元格的输入摘要与数据画像。
 - `save_analysis_request` 把用户确认的主要指标、单位、实际意义阈值、方向、阈值预先确定状态、缺失政策、t 检验适用性确认和 alpha 独立保存。
-- 当前只支持连续结局的配对 t 检验与 Welch 独立样本 t 检验；实验单位独立性、无未建模聚类和无额外重复测量必须由用户确认。工具只记录这些判断，不会从 CSV 自动证明它们。
+- 主分析支持连续结局的配对 t 检验与 Welch 独立样本 t 检验；并附加设计相符的 Wilcoxon 符号秩检验/配对符号检验或 Mann–Whitney U 敏感性分析。秩检验回答不同的统计问题，不能替代均值差置信区间或实际意义阈值裁决。实验单位独立性、无未建模聚类和无额外重复测量必须由用户确认。工具只记录这些判断，不会从 CSV 自动证明它们。
 - 原始 CSV 默认不归档。只有用户明确同意后，`save_analysis_request` 才将经 SHA-256 核验的输入副本保存到运行目录；原文件丢失时可据此恢复分析，原文件内容改变时仍要求重新画像。
 - `list_recent_runs` 可在工具派发结果未知时列出工作区最近最多 10 个已保存运行及真实 UUID，按输入文件和哈希唯一匹配后再恢复，不需要猜测或连续重试。
-- `run_stats` 按已保存请求运行配对 t 检验或 Welch 独立样本 t 检验。源码默认使用 `scripts/run_stats.py` 和 `requirements.txt`；Windows 自包含包通过 `RESEARCH_EVIDENCE_STATS_SCRIPT` 选择 `scripts/run_stats_portable.py`，用 Python 标准库计算相同方法。
+- `run_stats` 按已保存请求运行主 t 检验，返回对应的秩检验敏感性分析和只含分位数/分箱频数的图表汇总。源码默认使用 `scripts/run_stats.py` 和 `requirements.txt`；Windows 自包含包通过 `RESEARCH_EVIDENCE_STATS_SCRIPT` 选择 `scripts/run_stats_portable.py`，用 Python 标准库计算。
 - `save_verdict` 保存三档裁决，检查置信区间与记录阈值的机械关系，并拒绝对退化结果作肯定裁决。
 - 对话框支持拖入 UTF-8 CSV，或通过文件选择器上传；文件保存到当前会话工作区的 `uploads/`，并把相对路径放入输入框。上传通过显式的 `services.effect` 执行，AGH 会先请求用户确认。浏览器拖放仅限 4 MB；工作区内手动放置的 CSV 仍可使用工具支持的 25 MB 上限。
 
@@ -22,7 +22,7 @@
 - 移除输入框中的文件标签只会移除当前消息里的引用，不会删除已上传到工作区的文件。
 数据画像的 `ready_for_analysis` 只反映数据质量。缺失测量由画像计数和警告；完整案例排除的批准保存在分析请求中，最终由 Python 统计脚本执行门控，默认拒绝排除。阈值是否预先确定会记录在请求警告中，由 Agent 按 Skill 判断如何解释，不会被工具当作硬性拦截。
 
-这是窄范围的 MVP，不处理复杂重复测量、多指标校正、缺失机制建模、稳健/非参数检验、因果推断或等效性检验。流程不能替代领域统计人员对实验设计和模型假设的审查。
+这是窄范围的 MVP：秩检验仅用于辅助敏感性分析；主分析仍是均值差 t 检验，不提供稳健均值估计或非参数效应区间。当前也不处理复杂重复测量、多指标校正、缺失机制建模、因果推断或等效性检验。流程不能替代领域统计人员对实验设计和模型假设的审查。
 
 ## 目录
 
@@ -30,11 +30,12 @@
 - `package.json`：AGH 后端行、客户端描述和工具扩展入口。
 - `skills/evidence-adjudication/SKILL.md`：裁决标准和需要向用户确认的问题。
 - `workflow/`：Agent 编排说明与阶段交接约定。
-- `scripts/run_stats.py`：统计计算；本轮未更改统计公式、CI 计算、退化处理或方法 ID。
+- `scripts/run_stats.py`、`scripts/run_stats_portable.py` 和 `scripts/statistics_support.py`：主 t 检验、设计匹配的秩检验敏感性分析及图表汇总。
 - `requirements.txt`：Python 统计依赖。
 - `schemas/`：输入摘要、用户请求、数据画像、分析结果和裁决产物格式。
 - `examples/`：公开合成数据，配对案例均含显式 `unit` ID。
 - `evals/`：固定行为评测用例。
+- `evals/run_numerical_evals.py`：可执行数值契约检查；不代替 AGH 全流程或浏览器验收。
 - `work/`：每次运行的产物；不保存原始 CSV，也不要提交真实用户数据。
 - `docs/`：统计策略、规则登记和演示脚本。
 

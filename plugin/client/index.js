@@ -29,6 +29,19 @@ function verdictLabel(category) {
   })[category] ?? category ?? '尚未保存裁决';
 }
 
+function pValueMethodLabel(method) {
+  return ({
+    exact_conditional_sign_permutation: '精确条件符号置换',
+    normal_approximation_continuity_corrected_tie_aware: '并列秩校正的正态近似（含连续性校正）',
+    not_computable_no_nonzero_differences: '无法计算：没有非零差值',
+    not_computable_zero_rank_variance: '无法计算：秩方差为零',
+    exact_binomial: '精确二项分布',
+    normal_approximation_continuity_corrected: '正态近似（含连续性校正）',
+    exact_permutation_tie_aware: '并列秩精确标签置换',
+    degenerate_all_tied: '无法区分：观测值全部并列',
+  })[method] ?? method;
+}
+
 function EvidenceInterval({ analysis, request }) {
   const ci = analysis?.mean_difference_ci;
   const estimate = analysis?.mean_difference_after_minus_before;
@@ -71,6 +84,130 @@ function EvidenceInterval({ analysis, request }) {
       h('span', { className: 'rea-legend-item' }, h('i', { className: 'rea-legend-ci' }), '置信区间'),
       h('span', { className: 'rea-legend-item' }, h('i', { className: 'rea-legend-threshold' }), '实际意义界线 ' + numberText(threshold) + unit),
     ) : h('p', { className: 'rea-muted' }, '保存分析计划后，可在此对照预设的实际意义阈值。'),
+  );
+}
+
+function ChartWorkbench({ analysis, request }) {
+  const [activeChart, setActiveChart] = useState('estimate');
+  const chartData = analysis?.chart_data;
+  const ci = analysis?.mean_difference_ci;
+  const available = Boolean(chartData && Array.isArray(ci) && ci.length === 2 && ci.every(Number.isFinite));
+  const chartChoices = [
+    { id: 'estimate', label: '估计与阈值' },
+    { id: 'quartiles', label: '分位数带' },
+    { id: 'frequency', label: '频数分布' },
+  ];
+  const colors = { before: '#82aaff', after: '#69e4cf', difference: '#ffc37d' };
+  const labels = { before: analysis?.before_column || '组 1 / 前', after: analysis?.after_column || '组 2 / 后', difference: '配对差值' };
+  let chart;
+
+  if (!available) {
+    chart = h('p', { className: 'rea-chart-empty' }, analysis
+      ? '这条历史统计记录没有图表汇总；重新运行统计后即可生成。'
+      : '完成一次统计分析后，这里会展示与设计匹配的汇总图表。');
+  } else if (activeChart === 'estimate') {
+    const [low, high] = analysis.mean_difference_ci;
+    const estimate = analysis.mean_difference_after_minus_before;
+    const hasThreshold = typeof request?.meaningful_improvement_threshold === 'number';
+    const threshold = hasThreshold
+      ? (request.improvement_direction === 'decrease' ? -request.meaningful_improvement_threshold : request.meaningful_improvement_threshold)
+      : null;
+    const values = [0, low, high, estimate, ...(hasThreshold ? [threshold] : [])];
+    const rawMin = Math.min(...values);
+    const rawMax = Math.max(...values);
+    const pad = Math.max((rawMax - rawMin) * 0.16, Math.max(Math.abs(rawMin), Math.abs(rawMax), 1) * 0.06);
+    const min = rawMin - pad;
+    const max = rawMax + pad;
+    const x = (value) => 42 + ((value - min) / (max - min)) * 556;
+    const y = 94;
+    chart = h('div', { className: 'rea-chart-figure' },
+      h('svg', { viewBox: '0 0 640 170', role: 'img', 'aria-label': `均值差 ${numberText(estimate)}，置信区间 ${numberText(low)} 至 ${numberText(high)}` },
+        h('line', { x1: 42, y1: y, x2: 598, y2: y, className: 'rea-chart-track' }),
+        h('line', { x1: x(0), y1: 42, x2: x(0), y2: 122, className: 'rea-chart-zero' }),
+        hasThreshold ? h('line', { x1: x(threshold), y1: 38, x2: x(threshold), y2: 126, className: 'rea-chart-threshold' }) : null,
+        h('line', { x1: x(low), y1: y, x2: x(high), y2: y, className: 'rea-chart-interval' }),
+        h('circle', { cx: x(estimate), cy: y, r: 7, className: 'rea-chart-estimate' }),
+        h('text', { x: 42, y: 148, className: 'rea-chart-axis-label', textAnchor: 'start' }, numberText(min, 2)),
+        h('text', { x: x(0), y: 148, className: 'rea-chart-axis-label', textAnchor: 'middle' }, '0'),
+        h('text', { x: 598, y: 148, className: 'rea-chart-axis-label', textAnchor: 'end' }, numberText(max, 2)),
+        h('text', { x: 42, y: 24, className: 'rea-chart-title' }, '均值差与 ' + Math.round(analysis.confidence_level * 100) + '% 置信区间'),
+      ),
+      h('div', { className: 'rea-chart-legend' },
+        h('span', null, h('i', { className: 'rea-chart-legend-estimate' }), '均值差'),
+        h('span', null, h('i', { className: 'rea-chart-legend-interval' }), '置信区间'),
+        hasThreshold ? h('span', null, h('i', { className: 'rea-chart-legend-threshold' }), '记录的实际意义界线') : null,
+      ),
+    );
+  } else if (activeChart === 'quartiles') {
+    const rows = chartData.series_summaries;
+    const all = rows.flatMap((row) => [row.q1, row.median, row.q3]);
+    const rawMin = Math.min(...all);
+    const rawMax = Math.max(...all);
+    const pad = Math.max((rawMax - rawMin) * 0.18, Math.max(Math.abs(rawMin), Math.abs(rawMax), 1) * 0.06);
+    const min = rawMin - pad;
+    const max = rawMax + pad;
+    const x = (value) => 180 + ((value - min) / (max - min)) * 410;
+    chart = h('div', { className: 'rea-chart-figure' },
+      h('svg', { viewBox: '0 0 640 220', role: 'img', 'aria-label': '各组及配对差值的第一四分位数、中位数和第三四分位数' },
+        rows.map((row, index) => {
+          const y = 62 + index * 48;
+          const color = colors[row.series_id] || '#69e4cf';
+          return h('g', { key: row.series_id },
+            h('text', { x: 12, y: y + 4, className: 'rea-chart-row-label' }, labels[row.series_id] || row.series_id),
+            h('line', { x1: 180, y1: y, x2: 590, y2: y, className: 'rea-chart-track' }),
+            h('line', { x1: x(row.q1), y1: y, x2: x(row.q3), y2: y, stroke: color, className: 'rea-chart-quartile-band' }),
+            h('line', { x1: x(row.median), y1: y - 11, x2: x(row.median), y2: y + 11, stroke: color, className: 'rea-chart-median' }),
+            h('text', { x: 180, y: y + 19, className: 'rea-chart-small-value', textAnchor: 'start' }, numberText(row.q1, 2)),
+            h('text', { x: x(row.median), y: y - 15, className: 'rea-chart-small-value', textAnchor: 'middle' }, numberText(row.median, 2)),
+            h('text', { x: 590, y: y + 19, className: 'rea-chart-small-value', textAnchor: 'end' }, numberText(row.q3, 2)),
+          );
+        }),
+        h('text', { x: 12, y: 22, className: 'rea-chart-title' }, 'Q1 — 中位数 — Q3（R7 线性插值）'),
+      ),
+      h('p', { className: 'rea-chart-caption' }, '图中展示四分位数摘要，不绘制参与者级原始观测。'),
+    );
+  } else {
+    const histogram = chartData.histogram;
+    const bins = histogram.edges.length - 1;
+    const series = histogram.series;
+    const maxCount = Math.max(1, ...series.flatMap((item) => item.counts));
+    const plot = { left: 48, top: 34, width: 550, height: 136 };
+    const groupWidth = plot.width / bins;
+    const barWidth = groupWidth / Math.max(series.length + 1, 2);
+    chart = h('div', { className: 'rea-chart-figure' },
+      h('svg', { viewBox: '0 0 640 220', role: 'img', 'aria-label': '按共享区间分箱的观测频数' },
+        h('line', { x1: plot.left, y1: plot.top + plot.height, x2: plot.left + plot.width, y2: plot.top + plot.height, className: 'rea-chart-axis' }),
+        series.flatMap((item, seriesIndex) => item.counts.map((count, binIndex) => {
+          const height = (count / maxCount) * plot.height;
+          const x = plot.left + binIndex * groupWidth + (seriesIndex + 0.5) * barWidth;
+          const y = plot.top + plot.height - height;
+          const color = colors[item.series_id] || '#69e4cf';
+          return h('rect', { key: item.series_id + '-' + binIndex, x, y, width: Math.max(2, barWidth - 2), height, rx: 3, fill: color, opacity: 0.82 });
+        })),
+        h('text', { x: plot.left, y: 194, className: 'rea-chart-axis-label', textAnchor: 'start' }, numberText(histogram.edges[0], 2)),
+        h('text', { x: plot.left + plot.width / 2, y: 194, className: 'rea-chart-axis-label', textAnchor: 'middle' }, numberText(histogram.edges[Math.floor(histogram.edges.length / 2)], 2)),
+        h('text', { x: plot.left + plot.width, y: 194, className: 'rea-chart-axis-label', textAnchor: 'end' }, numberText(histogram.edges[histogram.edges.length - 1], 2)),
+        h('text', { x: plot.left, y: 22, className: 'rea-chart-title' }, '频数 · 同一组分箱边界'),
+      ),
+      h('div', { className: 'rea-chart-legend' }, series.map((item) => h('span', { key: item.series_id }, h('i', { style: { background: colors[item.series_id] || '#69e4cf' } }), labels[item.series_id] || item.series_id))),
+    );
+  }
+
+  return h('section', { className: 'rea-chart-workbench', 'aria-label': '统计图表' },
+    h('div', { className: 'rea-chart-heading' },
+      h('div', null, h('h3', null, '统计图表'), h('p', null, '同一次运行的汇总可视化')),
+      h('span', { className: 'rea-chart-kicker' }, 'DATA VIZ'),
+    ),
+    h('div', { className: 'rea-chart-tabs', role: 'tablist', 'aria-label': '选择统计图表' }, chartChoices.map((choice) => h('button', {
+      key: choice.id,
+      type: 'button',
+      role: 'tab',
+      'aria-selected': activeChart === choice.id,
+      'aria-controls': 'rea-chart-content',
+      disabled: !available,
+      onClick: () => setActiveChart(choice.id),
+    }, choice.label))),
+    h('div', { id: 'rea-chart-content', className: 'rea-chart-content', role: 'tabpanel' }, chart),
   );
 }
 
@@ -244,6 +381,21 @@ function AdjudicationPanel({ services, label }) {
         request?.study_suitability ? h(CountLine, { label: '独立性 / 聚类 / 额外重复测量', value: '均已确认满足当前 t 检验前提' }) : null,
       ),
       analysis.notes?.length ? h('ul', { className: 'rea-notes rea-warnings' }, analysis.notes.map((item, index) => h('li', { key: 'analysis-note-' + index }, item))) : null,
+      analysis.sensitivity_analyses?.length ? h('div', { className: 'rea-sensitivity-card' },
+        h('div', null,
+          h('h4', null, '秩检验敏感性分析 · 补充方法'),
+          h('p', null, '这些方法回答的问题与均值差主分析不同；其 p 值不用于实际意义阈值裁决。'),
+        ),
+        analysis.sensitivity_analyses.map((item) => h('article', { className: 'rea-sensitivity-item', key: item.method_id },
+          h('div', { className: 'rea-sensitivity-title' },
+            h('strong', null, item.label),
+            h('span', null, item.p_value === null ? 'p 未定义' : 'p ' + (item.p_value < 0.001 ? '< 0.001' : '= ' + numberText(item.p_value, 4))),
+          ),
+          h('p', null, `${item.statistic_name} = ${numberText(item.statistic)} · ${pValueMethodLabel(item.p_value_method)} · n = ${item.n_used}`),
+          item.effect_size !== null ? h('p', null, `${item.effect_size_name} = ${numberText(item.effect_size, 3)}`) : null,
+          item.notes?.map((note, index) => h('p', { className: 'rea-chart-caption', key: item.method_id + '-note-' + index }, note)),
+        )),
+      ) : null,
       analysis.excluded_record_count > 0 ? h('div', { className: 'rea-note-card' },
         h('strong', null, '排除记录审计'),
         h('p', null, `已记录 ${analysis.excluded_record_count} 条缺失测量记录；完整清单：${analysis.exclusion_log_artifact}（SHA-256 ${analysis.exclusion_log_sha256.slice(0, 12)}…）。`),
@@ -270,6 +422,7 @@ function AdjudicationPanel({ services, label }) {
       h('h3', null, '统计已完成，等待证据裁决'),
       h('p', null, '请让 Agent 使用预先确认的阈值保存裁决，再重新载入此运行 ID。'),
     ) : null,
+    h(ChartWorkbench, { key: snapshot?.run_id ?? 'empty', analysis, request }),
     snapshot ? h('p', { className: 'rea-run-footnote' }, 'RUN · ' + snapshot.run_id) : null,
   );
 }

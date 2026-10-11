@@ -145,7 +145,7 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     if (existing.file_sha256 !== inputSummary.file_sha256 || !sameRequest(existing.analysis_request, request)) {
       throw new Error('A different analysis is already saved for this run. Create a new profile run instead of overwriting it.');
     }
-    validateAnalysisResult(existing, { runId: args.run_id, request, profile, inputSummary });
+    validateAnalysisResult(existing, { runId: args.run_id, request, profile, inputSummary, allowLegacy: true });
     await readVerifiedExclusionLog(run.runDirectory, existing);
     return { ...existing, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: true, source_file_reverified: false };
   }
@@ -244,7 +244,7 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     if (!String(error?.message ?? '').includes('already exists')) throw error;
     const saved = await readJsonArtifact(run.runDirectory, 'analysis.json');
     if (saved.file_sha256 !== currentHash || !sameRequest(saved.analysis_request, request)) throw error;
-    validateAnalysisResult(saved, { runId: args.run_id, request, profile, inputSummary });
+    validateAnalysisResult(saved, { runId: args.run_id, request, profile, inputSummary, allowLegacy: true });
     await readVerifiedExclusionLog(run.runDirectory, saved);
     return { ...saved, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: true };
   }

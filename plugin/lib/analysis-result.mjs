@@ -5,10 +5,18 @@ const REQUIRED_FIELDS = [
   'statistic', 'degrees_of_freedom', 'p_value', 'effect_size_name', 'effect_size', 'alpha', 'missing_before',
   'missing_after', 'dropped_incomplete_pairs', 'dropped_before', 'dropped_after', 'non_numeric_before',
   'non_numeric_after', 'notes', 'run_id', 'file_name', 'file_sha256', 'analysis_request', 'analyzed_at',
-  'excluded_record_count', 'exclusion_log_file', 'exclusion_log_sha256', 'provenance',
+  'excluded_record_count', 'exclusion_log_file', 'exclusion_log_sha256', 'provenance', 'sensitivity_analyses', 'chart_data',
 ];
 const OPTIONAL_FIELDS = ['input_source'];
 const ALLOWED_FIELDS = new Set([...REQUIRED_FIELDS, ...OPTIONAL_FIELDS]);
+const LEGACY_ADDITION_FIELDS = new Set(['sensitivity_analyses', 'chart_data']);
+const SENSITIVITY_METHODS = new Set(['wilcoxon_signed_rank_v1', 'paired_sign_test_v1', 'mann_whitney_u_v1']);
+const P_VALUE_METHODS = new Set([
+  'exact_conditional_sign_permutation', 'normal_approximation_continuity_corrected_tie_aware',
+  'not_computable_no_nonzero_differences', 'not_computable_zero_rank_variance',
+  'exact_binomial', 'normal_approximation_continuity_corrected', 'exact_permutation_tie_aware',
+  'degenerate_all_tied',
+]);
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 const integer = (value) => Number.isSafeInteger(value) && value >= 0;
 const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right);
@@ -25,13 +33,16 @@ function requireCount(value, field, minimum = 0) {
   if (!Number.isSafeInteger(value) || value < minimum) invalid(`${field} must be an integer of at least ${minimum}.`);
 }
 
-export function validateAnalysisResult(result, { runId, request, profile, inputSummary } = {}) {
+export function validateAnalysisResult(result, { runId, request, profile, inputSummary, allowLegacy = false } = {}) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) invalid('result must be an object.');
   const keys = Object.keys(result);
-  const missing = REQUIRED_FIELDS.filter((field) => !Object.prototype.hasOwnProperty.call(result, field));
+  const missing = REQUIRED_FIELDS.filter((field) => !(allowLegacy && LEGACY_ADDITION_FIELDS.has(field)) && !Object.prototype.hasOwnProperty.call(result, field));
   const extra = keys.filter((field) => !ALLOWED_FIELDS.has(field));
   if (missing.length) invalid(`required fields are missing: ${missing.join(', ')}.`);
   if (extra.length) invalid(`unexpected fields were returned: ${extra.join(', ')}.`);
+  if (allowLegacy && LEGACY_ADDITION_FIELDS.some((field) => Object.hasOwn(result, field)) && LEGACY_ADDITION_FIELDS.some((field) => !Object.hasOwn(result, field))) {
+    invalid('legacy visualization and sensitivity fields must either both be absent or both be present.');
+  }
 
   for (const field of ['implementation_version', 'before_column', 'after_column', 'test', 'alternative', 'effect_size_name', 'run_id', 'file_name', 'file_sha256', 'analyzed_at']) {
     requireNonEmptyString(result[field], field);
@@ -80,6 +91,51 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
   if (result.non_numeric_before !== 0 || result.non_numeric_after !== 0) invalid('non-numeric measurement counts must be zero after a ready profile.');
   if (!['paired', 'independent'].includes(result.design) || result.alternative !== 'two-sided') invalid('design or alternative is unsupported.');
   if (!['paired_t_test_mean_difference_v1', 'welch_t_test_mean_difference_v1'].includes(result.method_id)) invalid('method_id is unsupported.');
+
+  if (Object.hasOwn(result, 'sensitivity_analyses')) {
+    if (!Array.isArray(result.sensitivity_analyses)) invalid('sensitivity_analyses must be an array.');
+    const expectedMethods = result.design === 'paired'
+      ? ['wilcoxon_signed_rank_v1', 'paired_sign_test_v1']
+      : ['mann_whitney_u_v1'];
+    if (!sameJson(result.sensitivity_analyses.map((item) => item?.method_id), expectedMethods)) invalid('sensitivity methods do not match the study design.');
+    for (const item of result.sensitivity_analyses) {
+      const fields = ['method_id', 'label', 'test', 'statistic_name', 'statistic', 'p_value', 'p_value_method', 'n_used', 'effect_size_name', 'effect_size', 'notes'];
+      if (!item || typeof item !== 'object' || Array.isArray(item) || !sameJson(Object.keys(item).sort(), [...fields].sort())) invalid('a sensitivity result has missing or unexpected fields.');
+      if (!SENSITIVITY_METHODS.has(item.method_id)) invalid('a sensitivity method is unsupported.');
+      for (const field of ['label', 'test', 'statistic_name', 'p_value_method', 'effect_size_name']) requireNonEmptyString(item[field], `sensitivity ${field}`);
+      if (!P_VALUE_METHODS.has(item.p_value_method)) invalid('a sensitivity p-value method is unsupported.');
+      requireCount(item.n_used, 'sensitivity n_used');
+      for (const field of ['statistic', 'p_value', 'effect_size']) if (item[field] !== null && !finite(item[field])) invalid(`sensitivity ${field} must be finite or null.`);
+      if (item.p_value !== null && (item.p_value < 0 || item.p_value > 1)) invalid('a sensitivity p_value must be between 0 and 1.');
+      if (!Array.isArray(item.notes) || item.notes.some((note) => typeof note !== 'string')) invalid('sensitivity notes must be an array of strings.');
+    }
+  }
+  if (Object.hasOwn(result, 'chart_data')) {
+    const chart = result.chart_data;
+    if (!chart || typeof chart !== 'object' || Array.isArray(chart) || chart.quantile_method !== 'linear_interpolation_r7') invalid('chart_data is invalid.');
+    const expectedSeries = result.design === 'paired' ? ['before', 'after', 'difference'] : ['before', 'after'];
+    if (!Array.isArray(chart.series_summaries) || !sameJson(chart.series_summaries.map((item) => item?.series_id), expectedSeries)) invalid('chart summary series do not match the study design.');
+    for (const item of chart.series_summaries) {
+      if (!item || typeof item !== 'object' || !sameJson(Object.keys(item).sort(), ['median', 'n', 'q1', 'q3', 'series_id'].sort())) invalid('a chart summary has missing or unexpected fields.');
+      requireCount(item.n, 'chart summary n', 2);
+      for (const field of ['q1', 'median', 'q3']) if (!finite(item[field])) invalid(`chart summary ${field} must be finite.`);
+      if (item.q1 > item.median || item.median > item.q3) invalid('chart quartiles are not ordered.');
+    }
+    if (chart.series_summaries[0].n !== result.n_before || chart.series_summaries[1].n !== result.n_after) invalid('chart group counts do not match the analysis counts.');
+    if (result.design === 'paired' && chart.series_summaries[2].n !== result.n_complete_pairs) invalid('chart difference count does not match the complete-pair count.');
+    const histogram = chart.histogram;
+    if (!histogram || typeof histogram !== 'object' || !Array.isArray(histogram.edges) || !Array.isArray(histogram.series)) invalid('chart histogram is invalid.');
+    if (histogram.edges.length < 3 || histogram.edges.length > 21 || histogram.edges.some((edge) => !finite(edge))) invalid('chart histogram edges are invalid.');
+    for (let index = 1; index < histogram.edges.length; index++) if (histogram.edges[index] <= histogram.edges[index - 1]) invalid('chart histogram edges must be strictly increasing.');
+    const expectedHistogramSeries = result.design === 'paired' ? ['difference'] : ['before', 'after'];
+    if (!sameJson(histogram.series.map((item) => item?.series_id), expectedHistogramSeries)) invalid('histogram series do not match the study design.');
+    for (const item of histogram.series) {
+      if (!item || typeof item !== 'object' || !sameJson(Object.keys(item).sort(), ['counts', 'n', 'series_id'].sort())) invalid('a histogram series has missing or unexpected fields.');
+      requireCount(item.n, 'histogram n', 2);
+      if (!Array.isArray(item.counts) || item.counts.length !== histogram.edges.length - 1 || item.counts.some((count) => !integer(count))) invalid('histogram counts do not match the bin edges.');
+      if (item.counts.reduce((sum, count) => sum + count, 0) !== item.n) invalid('histogram counts do not sum to the series sample size.');
+    }
+  }
 
   if (request && profile && inputSummary) {
     if (result.run_id !== runId || profile.run_id !== runId || inputSummary.run_id !== runId || request.run_id !== runId) invalid('artifacts do not share the requested run_id.');

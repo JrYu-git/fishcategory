@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Run a deterministic paired or Welch two-sample t-test for two CSV columns."""
+"""Run primary t-tests plus design-matched rank-based sensitivity checks."""
 
 import argparse
 import json
 import math
+import os
 import sys
 import warnings
 
@@ -12,8 +13,12 @@ import pandas as pd
 import scipy
 from scipy import stats
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "0.2.0"
+from statistics_support import build_chart_data, build_sensitivity_analyses
+
+
+VERSION = "0.3.0"
 MAX_CSV_ROWS = 250_000
 MISSING_TOKENS = {"", "na", "n/a", "n.a.", "null", "none", "nan", "missing", "unknown", "."}
 
@@ -196,6 +201,8 @@ def run(args):
                 constant_difference = False
             dropped_before, dropped_after = missing_before, missing_after
 
+        sensitivity_analyses = build_sensitivity_analyses(args.design, [float(value) for value in x], [float(value) for value in y])
+        chart_data = build_chart_data(args.design, [float(value) for value in x], [float(value) for value in y])
         notes = [
             "Two-sided t-test of a zero mean difference; the p-value does not test the practical threshold.",
             "The confidence interval assumes the selected t-test model is appropriate for the design and data.",
@@ -244,6 +251,8 @@ def run(args):
             "non_numeric_before": 0,
             "non_numeric_after": 0,
             "notes": notes,
+            "sensitivity_analyses": sensitivity_analyses,
+            "chart_data": chart_data,
         }
         print(json.dumps(output, ensure_ascii=False, allow_nan=False))
         return 0

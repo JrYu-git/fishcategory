@@ -1,7 +1,7 @@
 {
   "name": "research-evidence-agent",
-  "version": "0.5.1",
-  "description": "A cautious evidence-first Agnes Harness plugin for paired and two-group independent research data.",
+  "version": "0.6.0",
+  "description": "An evidence-first Agnes Harness plugin with paired and two-group independent statistics, sensitivity methods, and charts.",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -10,6 +10,7 @@
     "plugin/**",
     "scripts/run_stats.py",
     "scripts/run_stats_portable.py",
+    "scripts/statistics_support.py",
     "schemas/**",
     "skills/**",
     "workflow/**",

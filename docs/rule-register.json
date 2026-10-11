@@ -43,6 +43,52 @@
       "parameters": ["meaningful_improvement_threshold", "improvement_direction", "confidence_level"],
       "output_fields": ["category", "reasons", "limitations", "next_step"],
       "limitations": ["A confidence-interval threshold rule is not a formal TOST equivalence test.", "A threshold selected after seeing results carries post-hoc selection risk.", "The rule does not establish that the study design or assumptions are valid."]
+    },
+    {
+      "id": "wilcoxon_signed_rank_sensitivity_v1",
+      "source": [
+        "https://www.itl.nist.gov/div898/software/dataplot/refman1/auxillar/signrank.htm",
+        "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.wilcoxon.html"
+      ],
+      "applicability": "Sensitivity analysis for explicitly paired continuous observations; the nonzero within-unit differences are assumed independent and symmetric about zero for the usual location interpretation.",
+      "implementation": "scripts/statistics_support.py (used by run_stats.py and run_stats_portable.py): average ranks for tied absolute differences; exact conditional sign enumeration for up to 20 nonzero pairs; tie-aware normal approximation with continuity correction above that limit.",
+      "parameters": ["paired differences after minus before"],
+      "output_fields": ["statistic", "p_value", "p_value_method", "n_used", "effect_size"],
+      "limitations": ["Zeros are excluded using the Wilcox convention.", "The null concerns symmetry of the paired-difference distribution about zero; this p-value does not test a mean difference or practical threshold.", "The large-sample result is an approximation."]
+    },
+    {
+      "id": "paired_sign_test_sensitivity_v1",
+      "source": [
+        "https://www.itl.nist.gov/div898/software/dataplot/refman/auxillar/signtest.htm"
+      ],
+      "applicability": "Sensitivity analysis for paired observations when only the direction of nonzero changes is used.",
+      "implementation": "scripts/statistics_support.py (used by run_stats.py and run_stats_portable.py): two-sided exact binomial calculation for up to 50 nonzero pairs; continuity-corrected normal approximation above that limit.",
+      "parameters": ["paired differences after minus before"],
+      "output_fields": ["statistic", "p_value", "p_value_method", "n_used", "effect_size"],
+      "limitations": ["Zero differences are excluded.", "The test discards change magnitude and is often less powerful than methods that use magnitudes.", "The p-value does not test a mean difference or practical threshold."]
+    },
+    {
+      "id": "mann_whitney_u_sensitivity_v1",
+      "source": [
+        "https://www.itl.nist.gov/div898/handbook/prc/section3/prc35.htm",
+        "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.mannwhitneyu.html"
+      ],
+      "applicability": "Sensitivity analysis for two independent samples; compares rank distributions, and a pure location interpretation requires additional similar-shape assumptions.",
+      "implementation": "scripts/statistics_support.py (used by run_stats.py and run_stats_portable.py): average ranks for ties; exhaustive tie-aware label permutation when pooled n is at most 30 and the allocation count is at most 200,000; otherwise tie-corrected normal approximation with continuity correction.",
+      "parameters": ["before/control sample", "after/treatment sample"],
+      "output_fields": ["statistic", "p_value", "p_value_method", "n_used", "effect_size"],
+      "limitations": ["The null is equality of distributions, not equality of means.", "A significant rank test does not establish a practically meaningful mean difference.", "The large-sample result is an approximation."]
+    },
+    {
+      "id": "aggregate_chart_data_v1",
+      "source": [
+        "https://www.itl.nist.gov/div898/handbook/eda/section3/eda33.htm"
+      ],
+      "applicability": "Descriptive visualization for the reported group measurements and paired differences.",
+      "implementation": "scripts/statistics_support.py: linear-interpolated quartiles and shared-edge frequency bins; output contains summaries, not row identifiers or raw records.",
+      "parameters": ["included before/control values", "included after/treatment values", "study design"],
+      "output_fields": ["chart_data.series_summaries", "chart_data.histogram"],
+      "limitations": ["Charts are descriptive and do not change the inferential result or verdict.", "Small samples can make aggregate summaries revealing; artifacts remain local to the private workspace."]
     }
   ]
 }

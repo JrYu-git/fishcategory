@@ -325,6 +325,50 @@ const SERVICE_SCHEMA = {
                 },
               },
               notes: { type: 'array', items: { type: 'string' } },
+              sensitivity_analyses: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    method_id: { enum: ['wilcoxon_signed_rank_v1', 'paired_sign_test_v1', 'mann_whitney_u_v1'] },
+                    label: { type: 'string' },
+                    test: { enum: ['wilcoxon_signed_rank', 'paired_sign_test', 'mann_whitney_u'] },
+                    statistic_name: { type: 'string' },
+                    statistic: { type: ['number', 'null'] },
+                    p_value: { type: ['number', 'null'] },
+                    p_value_method: { type: 'string' },
+                    n_used: { type: 'integer' },
+                    effect_size_name: { type: 'string' },
+                    effect_size: { type: ['number', 'null'] },
+                    notes: { type: 'array', items: { type: 'string' } },
+                  },
+                  required: ['method_id', 'label', 'test', 'statistic_name', 'statistic', 'p_value', 'p_value_method', 'n_used', 'effect_size_name', 'effect_size', 'notes'],
+                  additionalProperties: false,
+                },
+              },
+              chart_data: {
+                anyOf: [
+                  { type: 'null' },
+                  {
+                    type: 'object',
+                    properties: {
+                      quantile_method: { const: 'linear_interpolation_r7' },
+                      series_summaries: { type: 'array', items: { type: 'object' } },
+                      histogram: {
+                        type: 'object',
+                        properties: {
+                          edges: { type: 'array', items: { type: 'number' } },
+                          series: { type: 'array', items: { type: 'object' } },
+                        },
+                        required: ['edges', 'series'],
+                        additionalProperties: false,
+                      },
+                    },
+                    required: ['quantile_method', 'series_summaries', 'histogram'],
+                    additionalProperties: false,
+                  },
+                ],
+              },
               provenance: {
                 type: 'object',
                 properties: {
@@ -340,7 +384,7 @@ const SERVICE_SCHEMA = {
                 additionalProperties: false,
               },
             },
-            required: ['design', 'method_id', 'before_column', 'after_column', 'file_name', 'file_sha256', 'input_source', 'mean_before', 'mean_after', 'mean_difference_after_minus_before', 'mean_difference_ci', 'confidence_level', 'statistic', 'degrees_of_freedom', 'p_value', 'effect_size_name', 'effect_size', 'alpha', 'n_rows', 'n_before', 'n_after', 'n_complete_pairs', 'missing_before', 'missing_after', 'dropped_incomplete_pairs', 'dropped_before', 'dropped_after', 'excluded_record_count', 'exclusion_log_artifact', 'exclusion_log_sha256', 'exclusion_preview', 'notes', 'provenance'],
+            required: ['design', 'method_id', 'before_column', 'after_column', 'file_name', 'file_sha256', 'input_source', 'mean_before', 'mean_after', 'mean_difference_after_minus_before', 'mean_difference_ci', 'confidence_level', 'statistic', 'degrees_of_freedom', 'p_value', 'effect_size_name', 'effect_size', 'alpha', 'n_rows', 'n_before', 'n_after', 'n_complete_pairs', 'missing_before', 'missing_after', 'dropped_incomplete_pairs', 'dropped_before', 'dropped_after', 'excluded_record_count', 'exclusion_log_artifact', 'exclusion_log_sha256', 'exclusion_preview', 'notes', 'sensitivity_analyses', 'chart_data', 'provenance'],
             additionalProperties: false,
           },
         ],
@@ -433,7 +477,7 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'run_stats',
-      description: 'Run the deterministic paired t-test or Welch independent t-test using a saved request and unchanged profiled CSV. Call only with the exact UUID returned by a successful profile_data result.',
+      description: 'Run the design-appropriate primary t-test and rank-based sensitivity analyses, producing aggregate-only chart summaries, using a saved request and unchanged profiled CSV. Sensitivity p-values do not replace the mean-difference threshold analysis. Call only with the exact UUID returned by a successful profile_data result.',
       parameters: runParameters,
       meta: toolMeta('idempotent'),
       async execute(args) {
