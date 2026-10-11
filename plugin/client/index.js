@@ -3,10 +3,17 @@ import { createElement as h, useEffect, useRef, useState } from 'react';
 const UPLOAD_SERVICE = 'evidence.uploadcsv';
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
-function AdjudicationPanel({ services, label }) {
-  const [dashboard, setDashboard] = useState({ loading: true, url: '', message: '' });
+function AdjudicationPanel({ services, label, sessionId }) {
+  const noSessionMessage = '当前没有活动对话。工作台由启动程序在独立网页中打开；如果已关闭，请重新运行 start.bat。';
+  const [dashboard, setDashboard] = useState(() => sessionId
+    ? { loading: true, url: '', message: '' }
+    : { loading: false, url: '', message: noSessionMessage });
 
   async function refreshDashboard() {
+    if (!sessionId) {
+      setDashboard({ loading: false, url: '', message: noSessionMessage });
+      return;
+    }
     setDashboard({ loading: true, url: '', message: '正在连接本机工作台…' });
     if (!services?.call) {
       setDashboard({ loading: false, url: '', message: '当前会话无法读取本地工作台地址。请重新启动便携包。' });
@@ -25,7 +32,7 @@ function AdjudicationPanel({ services, label }) {
     }
   }
 
-  useEffect(() => { refreshDashboard(); }, []);
+  useEffect(() => { refreshDashboard(); }, [sessionId]);
 
   return h('section', { className: 'rea-launcher', 'aria-label': label },
     h('div', { className: 'rea-launcher-brand' },
@@ -40,12 +47,13 @@ function AdjudicationPanel({ services, label }) {
     dashboard.url
       ? h('a', { className: 'rea-launcher-link', href: dashboard.url, target: '_blank', rel: 'noopener noreferrer' },
         '打开独立工作台', h('span', { 'aria-hidden': 'true' }, '↗'))
-      : h('button', { className: 'rea-launcher-link', type: 'button', disabled: dashboard.loading, onClick: refreshDashboard },
-        dashboard.loading ? '正在连接…' : '重新连接工作台'),
+      : sessionId
+        ? h('button', { className: 'rea-launcher-link', type: 'button', disabled: dashboard.loading, onClick: refreshDashboard },
+          dashboard.loading ? '正在连接…' : '重新连接工作台')
+        : null,
     h('p', { className: 'rea-launcher-status', role: 'status' }, dashboard.message),
   );
 }
-
 function fileToBase64(file) {
   return file.arrayBuffer().then((buffer) => {
     const bytes = new Uint8Array(buffer);
@@ -349,7 +357,7 @@ export function apply(ctx, config) {
   ctx.commands?.registerEffect?.({ id: 'evidence-upload-csv', title: '将拖入的 CSV 放入当前会话工作区', service: UPLOAD_SERVICE });
   ctx.slots.register(
     { name: 'workbench.panel', id: 'evidence-adjudication', priority: 0 },
-    () => h(AdjudicationPanel, { services, label }),
+    ({ sessionId }) => h(AdjudicationPanel, { services, label, sessionId }),
   );
   ctx.slots.register(
     { name: 'conversation.input.attachments', id: 'evidence-csv-upload', priority: 0 },

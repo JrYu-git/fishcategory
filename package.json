@@ -1,6 +1,6 @@
 {
     "name":  "research-evidence-agent",
-    "version":  "0.9.1",
+    "version":  "0.9.2",
     "description":  "An evidence-first Agnes Harness plugin for paired and two-group continuous outcomes, with diagnostics, controlled pre-post change-score comparisons, and safe design gates.",
     "private":  true,
     "license":  "MIT",
