@@ -462,7 +462,7 @@ const SERVICE_SCHEMA = {
 };
 
 const UPLOAD_SERVICE = 'evidence.uploadcsv';
-const HISTORY_SERVICE = 'evidence.recentRuns';
+const HISTORY_SERVICE = 'evidence.recentruns';
 const DASHBOARD_SERVICE = 'evidence.dashboard';
 const DASHBOARD_SERVICE_SCHEMA = {
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
