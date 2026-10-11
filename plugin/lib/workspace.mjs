@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, open, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { parseCsv } from './csv.mjs';
 
 export const MAX_CSV_BYTES = 25 * 1024 * 1024;
 export const MAX_BROWSER_UPLOAD_BYTES = 4 * 1024 * 1024;
@@ -54,7 +55,7 @@ export async function resolveWorkspaceRoot(workspaceRoot) {
   throw new Error('The active Agnes workspace could not be determined. Open a workspace-bound session or set RESEARCH_EVIDENCE_WORKSPACE to a valid absolute workspace directory. The portable bundle launcher configures this automatically.');
 }
 
-export async function uploadWorkspaceCsv({ file_name: fileName, content_base64: contentBase64 } = {}, workspaceRoot) {
+export async function uploadWorkspaceCsv({ file_name: fileName, content_base64: contentBase64, source_encoding: sourceEncoding = 'utf-8' } = {}, workspaceRoot) {
   if (typeof fileName !== 'string' || fileName.length < 1 || fileName.length > 255 || /[\\/\u0000-\u001f]/u.test(fileName)) {
     throw new Error('The uploaded file name is invalid.');
   }
@@ -78,13 +79,30 @@ export async function uploadWorkspaceCsv({ file_name: fileName, content_base64: 
     throw new Error('Drag-and-drop uploads are limited to 4 MB. For a larger CSV, copy it into the workspace and reference its relative path.');
   }
   if (bytes.toString('base64') !== contentBase64) throw new Error('The uploaded CSV encoding is invalid.');
+  if (!['utf-8', 'gb18030', 'utf-16le'].includes(sourceEncoding)) {
+    throw new Error('source_encoding must be utf-8, gb18030, or utf-16le.');
+  }
   let csvText;
   try {
-    csvText = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    csvText = new TextDecoder(sourceEncoding, { fatal: true }).decode(bytes);
   } catch {
-    throw new Error('This CSV is not UTF-8 encoded. Re-export it as UTF-8 and upload it again.');
+    throw new Error('The CSV could not be decoded with the selected source encoding. Choose the correct encoding and try again.');
   }
   if (csvText.includes('\u0000') || csvText.trim() === '') throw new Error('The uploaded file is empty or is not a text CSV.');
+  const storedBytes = sourceEncoding === 'utf-8' ? bytes : Buffer.from(csvText, 'utf8');
+  if (storedBytes.length > MAX_CSV_BYTES) throw new Error('The converted CSV exceeds the supported 25 MB limit.');
+  let preview = { headers: [], rows: [], header_count: 0, error: null };
+  try {
+    const parsed = parseCsv(csvText, { maxRows: MAX_CSV_ROWS });
+    preview = {
+      headers: parsed[0].slice(0, 20).map((cell) => String(cell).slice(0, 80)),
+      rows: parsed.slice(1, 4).map((row) => row.slice(0, 20).map((cell) => String(cell).slice(0, 80))),
+      header_count: parsed[0].length,
+      error: null,
+    };
+  } catch (error) {
+    preview.error = String(error?.message ?? error).slice(0, 240);
+  }
 
   let safeStem = fileName.slice(0, -4).normalize('NFC')
     .replace(/[<>:"|?*\u0000-\u001f]/gu, '_')
@@ -103,15 +121,19 @@ export async function uploadWorkspaceCsv({ file_name: fileName, content_base64: 
 
   const storedName = randomUUID() + '-' + safeName;
   const destination = path.join(canonicalUploadDirectory, storedName);
-  await writeFile(destination, bytes, { flag: 'wx', mode: 0o600 });
+  await writeFile(destination, storedBytes, { flag: 'wx', mode: 0o600 });
   const canonicalFile = await realpath(destination);
   if (!pathIsWithin(root, canonicalFile)) throw new Error('The uploaded CSV resolves outside the active workspace.');
 
   return {
     file_name: safeName,
     relative_path: path.relative(root, canonicalFile).split(path.sep).join('/'),
-    size_bytes: bytes.length,
+    size_bytes: storedBytes.length,
     encoding: 'UTF-8',
+    source_encoding: sourceEncoding,
+    source_sha256: sha256(bytes),
+    stored_sha256: sha256(storedBytes),
+    preview,
   };
 }
 

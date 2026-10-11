@@ -21,7 +21,12 @@ const SCRIPT_PATH = process.env.RESEARCH_EVIDENCE_STATS_SCRIPT
 
 function runPython(executable, parameters, inputBytes, cwd) {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, parameters, { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(executable, parameters, {
+      cwd,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    });
     const stdout = [];
     const stderr = [];
     let stdoutBytes = 0;
@@ -122,7 +127,12 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     request.file_path !== inputSummary.workspace_relative_path ||
     request.file_sha256 !== inputSummary.file_sha256 ||
     request.file_sha256 !== profile.file_sha256 ||
+    JSON.stringify(request.import_provenance ?? null) !== JSON.stringify(profile.import_provenance ?? null) ||
+    JSON.stringify(request.import_provenance ?? null) !== JSON.stringify(inputSummary.import_provenance ?? null) ||
     request.design !== profile.design ||
+    (request.data_layout ?? 'wide') !== (profile.data_layout ?? 'wide') ||
+    (request.group_column ?? null) !== (profile.group_column ?? null) ||
+    (request.value_column ?? null) !== (profile.value_column ?? null) ||
     request.pairing_basis !== profile.pairing_basis ||
     request.before_column !== profile.before_column ||
     request.after_column !== profile.after_column ||
@@ -169,6 +179,9 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     runId: args.run_id,
     fileSha256: currentHash,
     design: request.design,
+    dataLayout: request.data_layout ?? 'wide',
+    groupColumn: request.group_column ?? null,
+    valueColumn: request.value_column ?? null,
     beforeColumn: request.before_column,
     afterColumn: request.after_column,
   });
@@ -180,11 +193,19 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     `--before=${request.before_column}`,
     `--after=${request.after_column}`,
     '--design', request.design,
+    '--data-layout', request.data_layout ?? 'wide',
     '--alpha', String(request.alpha),
   ];
+  if (request.data_layout === 'long') {
+    parameters.push(`--group-column=${request.group_column}`, `--value-column=${request.value_column}`);
+  }
   if (request.pairing_key) parameters.push(`--pairing-key=${request.pairing_key}`);
   if (request.row_order_confirmed) parameters.push('--row-order-confirmed');
   if (request.allow_incomplete_cases) parameters.push('--allow-incomplete-cases');
+  if (request.outcome_range) {
+    parameters.push('--outcome-min', String(request.outcome_range.minimum), '--outcome-max', String(request.outcome_range.maximum));
+  }
+  parameters.push('--missing-sensitivity-policy', request.missing_sensitivity_policy ?? 'none');
 
   let stdout;
   try {

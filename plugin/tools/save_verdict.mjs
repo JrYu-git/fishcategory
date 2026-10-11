@@ -83,9 +83,19 @@ export async function saveVerdict(args, { workspaceRoot } = {}) {
   checkMechanicalRule(args.category, analysis, request);
 
   const analysisBytes = await readFile(`${run.runDirectory}/analysis.json`);
+  const [lower, upper] = analysis.mean_difference_ci;
+  const estimate = analysis.mean_difference_after_minus_before;
+  const effectDirection = estimate > 0 ? 'increase' : estimate < 0 ? 'decrease' : 'no_change';
+  const meaningfulWorseningSupported = Number.isFinite(lower) && Number.isFinite(upper) && lower < upper &&
+    Number.isFinite(analysis.statistic) && Number.isFinite(analysis.p_value) &&
+    (request.improvement_direction === 'increase'
+      ? upper < -request.meaningful_improvement_threshold
+      : lower > request.meaningful_improvement_threshold);
   const verdict = {
     run_id: args.run_id,
     category: args.category,
+    effect_direction: effectDirection,
+    meaningful_worsening_supported: meaningfulWorseningSupported,
     summary: args.summary.trim(),
     reasons: args.reasons.map((item) => item.trim()),
     limitations: args.limitations.map((item) => item.trim()),
@@ -100,7 +110,7 @@ export async function saveVerdict(args, { workspaceRoot } = {}) {
   } catch (error) {
     if (!String(error?.message ?? '').includes('already exists')) throw error;
     const saved = await readJsonArtifact(run.runDirectory, 'verdict.json');
-    const sameVerdict = ['run_id', 'category', 'summary', 'next_step', 'analysis_sha256']
+    const sameVerdict = ['run_id', 'category', 'effect_direction', 'meaningful_worsening_supported', 'summary', 'next_step', 'analysis_sha256']
       .every((key) => saved[key] === verdict[key]) &&
       JSON.stringify(saved.reasons) === JSON.stringify(verdict.reasons) &&
       JSON.stringify(saved.limitations) === JSON.stringify(verdict.limitations);

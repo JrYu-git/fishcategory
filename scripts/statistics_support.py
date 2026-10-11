@@ -1,6 +1,7 @@
 """Shared, deterministic sensitivity tests and aggregate chart summaries."""
 
 import math
+from statistics import NormalDist
 
 
 def _average_ranks(values):
@@ -266,4 +267,93 @@ def build_chart_data(design, before, after):
         "quantile_method": "linear_interpolation_r7",
         "series_summaries": summaries,
         "histogram": histogram,
+    }
+
+
+def build_distribution_diagnostics(design, before, after):
+    series = [("before", before), ("after", after)]
+    if design == "paired":
+        series.append(("difference", [right - left for left, right in zip(before, after)]))
+    output = []
+    for series_id, values in series:
+        q1, q3 = _quantile(values, 0.25), _quantile(values, 0.75)
+        iqr = q3 - q1
+        lower, upper = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+        center = math.fsum(values) / len(values)
+        variance = math.fsum((value - center) ** 2 for value in values) / len(values)
+        skewness = None
+        if variance > 0.0:
+            skewness = (math.fsum((value - center) ** 3 for value in values) / len(values)) / (variance ** 1.5)
+        output.append({
+            "series_id": series_id,
+            "n": len(values),
+            "minimum": min(values),
+            "maximum": max(values),
+            "iqr_lower_fence": lower,
+            "iqr_upper_fence": upper,
+            "outlier_count": sum(value < lower or value > upper for value in values),
+            "moment_skewness": skewness,
+        })
+    return output
+
+
+def build_standardized_effect_interval(design, effect_size, n_before, n_after, alpha):
+    if effect_size is None or not math.isfinite(effect_size):
+        return {"hedges_g": None, "confidence_interval": [None, None], "method": "undefined_zero_standardizer"}
+    degrees_of_freedom = n_before - 1 if design == "paired" else n_before + n_after - 2
+    if degrees_of_freedom <= 1:
+        return {"hedges_g": None, "confidence_interval": [None, None], "method": "not_estimable_small_df"}
+    correction = math.exp(
+        math.lgamma(degrees_of_freedom / 2.0)
+        - 0.5 * math.log(degrees_of_freedom / 2.0)
+        - math.lgamma((degrees_of_freedom - 1.0) / 2.0)
+    )
+    g = correction * effect_size
+    variance_d = (
+        1.0 / n_before + effect_size ** 2 / (2.0 * degrees_of_freedom)
+        if design == "paired"
+        else (n_before + n_after) / (n_before * n_after) + effect_size ** 2 / (2.0 * degrees_of_freedom)
+    )
+    standard_error = correction * math.sqrt(variance_d)
+    critical = NormalDist().inv_cdf(1.0 - alpha / 2.0)
+    return {
+        "hedges_g": g,
+        "confidence_interval": [g - critical * standard_error, g + critical * standard_error],
+        "method": "hedges_g_normal_approximation",
+    }
+
+
+def build_missing_sensitivity(design, before_values, after_values, scale_minimum, scale_maximum):
+    """Worst/best possible mean difference if every missing value lies in the declared scale."""
+    if design == "paired":
+        if len(before_values) != len(after_values):
+            raise ValueError("Paired missing-sensitivity arrays must have the same length.")
+        total = len(before_values)
+        lower = math.fsum(
+            (right if right is not None else scale_minimum) -
+            (left if left is not None else scale_maximum)
+            for left, right in zip(before_values, after_values)
+        ) / total
+        upper = math.fsum(
+            (right if right is not None else scale_maximum) -
+            (left if left is not None else scale_minimum)
+            for left, right in zip(before_values, after_values)
+        ) / total
+    else:
+        before_count, after_count = len(before_values), len(after_values)
+        if min(before_count, after_count) < 2:
+            raise ValueError("Each group needs at least two planned observation rows for missing sensitivity.")
+        before_low = math.fsum(value if value is not None else scale_minimum for value in before_values) / before_count
+        before_high = math.fsum(value if value is not None else scale_maximum for value in before_values) / before_count
+        after_low = math.fsum(value if value is not None else scale_minimum for value in after_values) / after_count
+        after_high = math.fsum(value if value is not None else scale_maximum for value in after_values) / after_count
+        lower, upper = after_low - before_high, after_high - before_low
+    return {
+        "method_id": "outcome_range_worst_case_mean_bounds_v1",
+        "lower_bound": lower,
+        "upper_bound": upper,
+        "missing_measurement_count": sum(value is None for value in before_values) + sum(value is None for value in after_values),
+        "scale_minimum": scale_minimum,
+        "scale_maximum": scale_maximum,
+        "interpretation": "Deterministic worst/best-case mean bounds under the declared outcome range; not a confidence interval and not an imputation.",
     }

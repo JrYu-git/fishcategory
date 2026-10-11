@@ -1,6 +1,7 @@
 import { createElement as h, useEffect, useRef, useState } from 'react';
 
 const SERVICE = 'evidence.adjudication';
+const HISTORY_SERVICE = 'evidence.recentRuns';
 const UPLOAD_SERVICE = 'evidence.uploadcsv';
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 const RUN_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -27,6 +28,56 @@ function verdictLabel(category) {
     no_meaningful_improvement_detected: '未检测到有实际意义的改善',
     not_enough_evidence: '证据不足以裁决',
   })[category] ?? category ?? '尚未保存裁决';
+}
+
+function exportMarkdownReport(snapshot) {
+  const { run_id: runId, profile, request, analysis, verdict } = snapshot;
+  const lines = [
+    '# 科研证据裁决报告', '',
+    `运行 ID：${runId}`,
+    `数据文件：${analysis?.file_name ?? '未完成统计'}`,
+    `研究设计：${profile?.design === 'paired' ? '配对前后测' : '独立两组'}`,
+    `结局：${request?.outcome_name ?? '未保存计划'}（${request?.outcome_unit ?? '单位未定'}）`, '',
+    '## 分析计划', '',
+    `改善方向：${request?.improvement_direction === 'decrease' ? '下降' : '上升'}`,
+    `最小实际意义阈值：${valueText(request?.meaningful_improvement_threshold)} ${request?.outcome_unit ?? ''}`,
+    `显著性水平：${valueText(request?.alpha)}`,
+    `有效量程：${request?.outcome_range ? numberText(request.outcome_range.minimum) + ' 至 ' + numberText(request.outcome_range.maximum) : '未指定'}`,
+    `缺失敏感性方案：${request?.missing_sensitivity_policy === 'scale_bounds' ? '量程最坏/最好界限' : '未预定'}`,
+    request?.import_provenance?.transformation ? `数据转换：${request.import_provenance.transformation.method_id}` : '',
+    request?.import_provenance?.transformation?.causal_limit ? `因果解释边界：${request.import_provenance.transformation.causal_limit}` : '',
+    `阈值事前确定：${request?.threshold_predeclared ? '是' : '否'}`, '',
+    '## 统计结果', '',
+    `方法：${analysis?.method_id ?? '未完成'}`,
+    `均值差（第二列减第一列）：${numberText(analysis?.mean_difference_after_minus_before)} ${request?.outcome_unit ?? ''}`,
+    `置信区间：${Array.isArray(analysis?.mean_difference_ci) ? analysis.mean_difference_ci.map((v) => numberText(v)).join(' 至 ') : '未完成'}`,
+    `双侧 p 值：${numberText(analysis?.p_value, 6)}`,
+    `Hedges g（小样本修正，近似区间）：${numberText(analysis?.standardized_effect?.hedges_g)}；${Array.isArray(analysis?.standardized_effect?.confidence_interval) ? analysis.standardized_effect.confidence_interval.map((v) => numberText(v)).join(' 至 ') : '未提供'}`,
+    `样本量：${valueText(analysis?.n_before)} / ${valueText(analysis?.n_after)}`, '',
+    analysis?.missing_sensitivity ? `缺失敏感性均值差界限（不是置信区间）：${numberText(analysis.missing_sensitivity.lower_bound)} 至 ${numberText(analysis.missing_sensitivity.upper_bound)}` : '缺失敏感性：未运行',
+    '## 裁决', '',
+    `类别：${verdictLabel(verdict?.category)}`,
+    `观察方向：${valueText(verdict?.effect_direction)}`,
+    `有意义恶化：${verdict?.meaningful_worsening_supported ? '有证据支持' : '未获区间支持'}`,
+    verdict?.summary ?? '尚未保存裁决', '',
+    '### 依据', '', ...(verdict?.reasons ?? []).map((item) => '- ' + item),
+    '', '### 局限', '', ...(verdict?.limitations ?? []).map((item) => '- ' + item),
+    '', '### 下一步', '', verdict?.next_step ?? '待确定', '',
+    `输入 SHA-256：${analysis?.file_sha256 ?? '未完成'}`,
+    `统计脚本 SHA-256：${analysis?.provenance?.runner_script_sha256 ?? '未完成'}`,
+  ];
+  const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `evidence-report-${runId}.md`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 function pValueMethodLabel(method) {
@@ -213,6 +264,9 @@ function ChartWorkbench({ analysis, request }) {
 
 function AdjudicationPanel({ services, label }) {
   const [runId, setRunId] = useState('');
+  const [recentRuns, setRecentRuns] = useState([]);
+  const [recentError, setRecentError] = useState('');
+  const [recentLoading, setRecentLoading] = useState(false);
   const [snapshot, setSnapshot] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -220,13 +274,31 @@ function AdjudicationPanel({ services, label }) {
 
   useEffect(() => () => { queryGenerationRef.current += 1; }, []);
 
-  async function loadSnapshot(event) {
+  async function loadRecentRuns() {
+    if (!services?.call) {
+      setRecentError('当前会话的只读服务不可用。');
+      return;
+    }
+    setRecentLoading(true);
+    setRecentError('');
+    try {
+      const result = await services.call(HISTORY_SERVICE, {});
+      setRecentRuns(Array.isArray(result?.runs) ? result.runs : []);
+    } catch (loadError) {
+      setRecentError('读取最近运行失败：' + String(loadError?.message ?? '未知错误').slice(0, 200));
+    } finally {
+      setRecentLoading(false);
+    }
+  }
+
+  async function loadSnapshot(event, selectedId = runId) {
     event?.preventDefault?.();
     const queryGeneration = ++queryGenerationRef.current;
     setSnapshot(null);
     setError('');
     setLoading(false);
-    const requestedId = runId.trim();
+    const requestedId = selectedId.trim();
+    setRunId(requestedId);
     if (!requestedId) {
       setError('请输入 profile_data 返回的 run_id。');
       return;
@@ -312,6 +384,14 @@ function AdjudicationPanel({ services, label }) {
         }),
         h('button', { type: 'submit', disabled: loading }, loading ? '读取中…' : '查看结果'),
       ),
+      h('button', { type: 'button', className: 'rea-secondary-button', disabled: recentLoading, onClick: loadRecentRuns }, recentLoading ? '读取历史中…' : '最近运行'),
+      recentError ? h('p', { className: 'rea-error', role: 'alert' }, recentError) : null,
+      recentRuns.length ? h('div', { className: 'rea-recent-runs' },
+        recentRuns.map((item) => h('button', {
+          type: 'button', key: item.run_id, onClick: () => loadSnapshot(null, item.run_id),
+          title: item.run_id,
+        }, (item.file_name || '未命名 CSV') + ' · ' + item.state + ' · ' + new Date(item.updated_at).toLocaleString('zh-CN'))),
+      ) : null,
       error ? h('p', { className: 'rea-error', role: 'alert' }, error) : null,
     ),
     !snapshot ? h('section', { className: 'rea-empty-state' },
@@ -371,16 +451,33 @@ function AdjudicationPanel({ services, label }) {
         h(CountLine, { label: '统计量 / 自由度', value: `${numberText(analysis.statistic, 3)} / ${numberText(analysis.degrees_of_freedom, 2)}` }),
         h(CountLine, { label: '双侧 p 值', value: typeof analysis.p_value === 'number' && analysis.p_value < 0.001 ? '< 0.001' : numberText(analysis.p_value, 4) }),
         h(CountLine, { label: analysis.effect_size_name, value: numberText(analysis.effect_size, 3) }),
+        analysis.standardized_effect ? h(CountLine, { label: 'Hedges g（近似 95% CI）', value: numberText(analysis.standardized_effect.hedges_g, 3) + ' [' + analysis.standardized_effect.confidence_interval.map((v) => numberText(v, 3)).join(', ') + ']' }) : null,
         h(CountLine, { label: '显著性水平 α', value: numberText(analysis.alpha, 3) }),
         h(CountLine, { label: '缺失测量（前/后或组1/组2）', value: `${analysis.missing_before} / ${analysis.missing_after}` }),
         h(CountLine, { label: paired ? '排除配对行' : '含未纳入测量的记录行', value: analysis.excluded_record_count }),
         request ? h(CountLine, { label: '缺失值排除已授权', value: request.allow_incomplete_cases ? '是' : '否' }) : null,
+        request ? h(CountLine, { label: '缺失敏感性方案', value: request.missing_sensitivity_policy === 'scale_bounds' ? '预定量程界限' : '未预定' }) : null,
         request ? h(CountLine, { label: '阈值预先确定', value: request.threshold_predeclared ? '是' : '否' }) : null,
+        request?.outcome_range ? h(CountLine, { label: '预定有效量程', value: numberText(request.outcome_range.minimum) + ' 至 ' + numberText(request.outcome_range.maximum) }) : null,
         request ? h(CountLine, { label: 'CSV 原始副本归档', value: request.archive_input_snapshot ? '已按用户同意归档' : '未归档' }) : null,
         request?.study_suitability ? h(CountLine, { label: '结局 / 实验单位', value: `${request.study_suitability.outcome_type} / ${request.study_suitability.experimental_unit}` }) : null,
         request?.study_suitability ? h(CountLine, { label: '独立性 / 聚类 / 额外重复测量', value: '均已确认满足当前 t 检验前提' }) : null,
+        request?.import_provenance?.transformation ? h(CountLine, { label: '数据转换方法', value: request.import_provenance.transformation.method_id }) : null,
       ),
       analysis.notes?.length ? h('ul', { className: 'rea-notes rea-warnings' }, analysis.notes.map((item, index) => h('li', { key: 'analysis-note-' + index }, item))) : null,
+      request?.import_provenance?.transformation?.causal_limit ? h('div', { className: 'rea-note-card' },
+        h('strong', null, '差异中的差异解释边界'),
+        h('p', null, request.import_provenance.transformation.causal_limit),
+      ) : null,
+      analysis.distribution_diagnostics?.length ? h('div', { className: 'rea-note-card' },
+        h('strong', null, '分布与离群值诊断（仅提示，不自动排除）'),
+        analysis.distribution_diagnostics.map((item) => h('p', { key: item.series_id },
+          `${({ before: '第一列/组', after: '第二列/组', difference: '配对差值' })[item.series_id] || item.series_id}：范围 ${numberText(item.minimum)} 至 ${numberText(item.maximum)}；IQR 围栏外 ${item.outlier_count} / ${item.n}；矩偏度 ${numberText(item.moment_skewness, 2)}`)),
+      ) : null,
+      analysis.missing_sensitivity ? h('div', { className: 'rea-note-card' },
+        h('strong', null, '缺失值敏感性界限'),
+        h('p', null, `在预定量程内，均值差可能落在 ${numberText(analysis.missing_sensitivity.lower_bound)} 至 ${numberText(analysis.missing_sensitivity.upper_bound)} ${request?.outcome_unit ?? ''}。这是最坏/最好情形界限，不是置信区间，不用于自动改变主裁决。`),
+      ) : null,
       analysis.sensitivity_analyses?.length ? h('div', { className: 'rea-sensitivity-card' },
         h('div', null,
           h('h4', null, '秩检验敏感性分析 · 补充方法'),
@@ -410,6 +507,10 @@ function AdjudicationPanel({ services, label }) {
         h('span', { className: 'rea-verdict-kicker' }, 'EVIDENCE VERDICT'),
       ),
       h('h3', null, verdictLabel(verdict.category)),
+      h('p', { className: 'rea-verdict-direction' },
+        '观察方向：' + (({ increase: '上升', decrease: '下降', no_change: '无变化' })[verdict.effect_direction || ''] || '未记录'),
+        verdict.meaningful_worsening_supported ? ' · 置信区间支持超过预设阈值的恶化' : '',
+      ),
       h('p', null, verdict.summary),
       verdict.reasons?.length ? h('div', null, h('strong', null, '裁决依据'), h('ul', { className: 'rea-notes' }, verdict.reasons.map((item, index) => h('li', { key: 'reason-' + index }, item)))) : null,
       verdict.limitations?.length ? h('div', null, h('strong', null, '局限'), h('ul', { className: 'rea-notes rea-warnings' }, verdict.limitations.map((item, index) => h('li', { key: 'limit-' + index }, item)))) : null,
@@ -422,6 +523,7 @@ function AdjudicationPanel({ services, label }) {
       h('h3', null, '统计已完成，等待证据裁决'),
       h('p', null, '请让 Agent 使用预先确认的阈值保存裁决，再重新载入此运行 ID。'),
     ) : null,
+    snapshot?.state === 'complete' ? h('button', { type: 'button', className: 'rea-secondary-button', onClick: () => exportMarkdownReport(snapshot) }, '导出 Markdown 报告') : null,
     h(ChartWorkbench, { key: snapshot?.run_id ?? 'empty', analysis, request }),
     snapshot ? h('p', { className: 'rea-run-footnote' }, 'RUN · ' + snapshot.run_id) : null,
   );
@@ -441,10 +543,13 @@ function fileToBase64(file) {
 
 let lastUploadPromptInstruction = null;
 
-function appendFilePathToPrompt(relativePath, sessionId) {
+function appendFilePathToPrompt(relativePath, sessionId, mapping = null) {
   const prompt = document.getElementById('prompt');
   if (!prompt) return null;
-  const line = '请分析我刚上传的 CSV 文件，并按科研证据裁决工作流先做数据画像、确认分析计划后再继续。文件路径：' + relativePath;
+  const selectedColumns = mapping?.before && mapping?.after
+    ? ` 我选择的比较列为「${mapping.before}」和「${mapping.after}」；研究设计、配对依据及阈值请先向我确认。`
+    : '';
+  const line = '请分析我刚上传的 CSV 文件，并按科研证据裁决工作流先做数据画像、确认分析计划后再继续。文件路径：' + relativePath + selectedColumns;
   const current = prompt.value;
   if (current.includes(relativePath)) return null;
   const separator = current === '' || current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
@@ -471,6 +576,10 @@ function removePromptInstruction(insertion) {
 
 function CsvUploadAttachment({ commands, sessionId }) {
   const [attachment, setAttachment] = useState(null);
+  const [pendingFile, setPendingFile] = useState(null);
+  const [sourceEncoding, setSourceEncoding] = useState('utf-8');
+  const [selectedBefore, setSelectedBefore] = useState('');
+  const [selectedAfter, setSelectedAfter] = useState('');
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
@@ -481,6 +590,7 @@ function CsvUploadAttachment({ commands, sessionId }) {
   const previousSessionIdRef = useRef(sessionId);
   const uploadInFlightRef = useRef(false);
   const lifecycleRef = useRef(true);
+  const suppressPromptLifecycleRef = useRef(false);
 
   useEffect(() => {
     lifecycleRef.current = true;
@@ -497,15 +607,48 @@ function CsvUploadAttachment({ commands, sessionId }) {
     setAttachment(null);
     setUploading(false);
     setError('');
+    if (sessionId && pendingFile) {
+      setPendingFile(null);
+      uploaderRef.current?.(pendingFile);
+    }
   }, [sessionId]);
+
+  useEffect(() => {
+    const prompt = document.getElementById('prompt');
+    const instruction = attachment?.promptInstruction;
+    if (!prompt || !instruction) return undefined;
+    const onInput = () => {
+      if (suppressPromptLifecycleRef.current) return;
+      if (!prompt.value.includes(instruction.line)) {
+        if (lastUploadPromptInstruction === instruction) lastUploadPromptInstruction = null;
+        setAttachment(null);
+        setSelectedBefore('');
+        setSelectedAfter('');
+      }
+    };
+    prompt.addEventListener('input', onInput);
+    return () => prompt.removeEventListener('input', onInput);
+  }, [attachment]);
+
+  function updateMapping(before, after) {
+    setSelectedBefore(before);
+    setSelectedAfter(after);
+    if (!attachment || !before || !after || before === after) return;
+    suppressPromptLifecycleRef.current = true;
+    let promptInstruction;
+    try {
+      removePromptInstruction(attachment.promptInstruction);
+      promptInstruction = appendFilePathToPrompt(attachment.relative_path, sessionIdRef.current, { before, after });
+    } finally {
+      suppressPromptLifecycleRef.current = false;
+    }
+    if (promptInstruction) lastUploadPromptInstruction = promptInstruction;
+    setAttachment({ ...attachment, promptInstruction });
+  }
 
   async function uploadFile(file) {
     setError('');
     if (!file) return;
-    if (!sessionIdRef.current) {
-      setError('请先打开一个会话，再上传 CSV。');
-      return;
-    }
     if (uploadInFlightRef.current) {
       setError('已有 CSV 正在上传，请等待完成后再试。');
       return;
@@ -526,6 +669,11 @@ function CsvUploadAttachment({ commands, sessionId }) {
       setError('拖放上传上限为 4 MB。更大的 CSV 可复制到工作区后按相对路径分析。');
       return;
     }
+    if (!sessionIdRef.current) {
+      setPendingFile(file);
+      setError('CSV 已暂存。请先发送一条消息创建会话；会话建立后会自动上传，再发送分析请求。');
+      return;
+    }
     if (!commands?.execute) {
       setError('上传服务暂不可用，请确认科研证据插件已启动。');
       return;
@@ -537,11 +685,13 @@ function CsvUploadAttachment({ commands, sessionId }) {
     try {
       const contentBase64 = await fileToBase64(file);
       if (!lifecycleRef.current || sessionIdRef.current !== sourceSessionId) return;
-      const result = await commands.execute('evidence-upload-csv', { file_name: file.name, content_base64: contentBase64 });
+      const result = await commands.execute('evidence-upload-csv', { file_name: file.name, content_base64: contentBase64, source_encoding: sourceEncoding });
       if (!lifecycleRef.current || sessionIdRef.current !== sourceSessionId) return;
       const promptInstruction = appendFilePathToPrompt(result.relative_path, sourceSessionId);
       if (promptInstruction) lastUploadPromptInstruction = promptInstruction;
       setAttachment({ ...result, promptInstruction });
+      setSelectedBefore('');
+      setSelectedAfter('');
       setError('');
     } catch (uploadError) {
       if (!lifecycleRef.current || sessionIdRef.current !== sourceSessionId) return;
@@ -608,7 +758,12 @@ function CsvUploadAttachment({ commands, sessionId }) {
       tabIndex: -1,
       'aria-hidden': 'true',
     }),
-    attachment ? h('div', { className: 'rea-attachment-chip', role: 'status' },
+    pendingFile && !attachment ? h('div', { className: 'rea-attachment-chip', role: 'status' },
+      h('span', { className: 'rea-file-glyph', 'aria-hidden': true }, 'CSV'),
+      h('span', { className: 'rea-attachment-name' }, pendingFile.name),
+      h('span', { className: 'rea-uploaded-label' }, '待建立会话'),
+      h('button', { type: 'button', className: 'rea-remove-attachment', onClick: () => { setPendingFile(null); setError(''); }, 'aria-label': '取消暂存文件' }, '×'),
+    ) : attachment ? h('div', { className: 'rea-attachment-chip', role: 'status' },
       h('span', { className: 'rea-file-glyph', 'aria-hidden': true }, 'CSV'),
       h('span', { className: 'rea-attachment-name', title: attachment.relative_path }, attachment.file_name),
       h('span', { className: 'rea-uploaded-label' }, '已就绪'),
@@ -619,6 +774,8 @@ function CsvUploadAttachment({ commands, sessionId }) {
           removePromptInstruction(attachment.promptInstruction);
           if (lastUploadPromptInstruction === attachment.promptInstruction) lastUploadPromptInstruction = null;
           setAttachment(null);
+          setSelectedBefore('');
+          setSelectedAfter('');
           setError('');
         },
         'aria-label': '从当前消息移除文件引用',
@@ -632,8 +789,38 @@ function CsvUploadAttachment({ commands, sessionId }) {
         className: 'rea-browse-button',
         onClick: () => inputRef.current?.click(),
       }, '选择文件') : null,
-      h('span', { className: 'rea-upload-limit' }, 'UTF-8 · 最大 4 MB'),
+      h('span', { className: 'rea-upload-limit' }, '最大 4 MB'),
     ),
+    !attachment ? h('label', { className: 'rea-encoding-choice' }, '源文件编码 ',
+      h('select', { value: sourceEncoding, onChange: (event) => setSourceEncoding(event.currentTarget.value) },
+        h('option', { value: 'utf-8' }, 'UTF-8'),
+        h('option', { value: 'gb18030' }, 'GBK / GB18030'),
+        h('option', { value: 'utf-16le' }, 'UTF-16 LE'),
+      ),
+    ) : null,
+    attachment?.preview ? h('div', { className: 'rea-upload-preview' },
+      h('strong', null, 'CSV 预览 · ' + attachment.preview.header_count + ' 列'),
+      h('p', null, '源编码 ' + attachment.source_encoding + ' → 保存为 UTF-8；原文件 SHA-256 ' + attachment.source_sha256.slice(0, 12) + '…'),
+      attachment.preview.error ? h('p', { className: 'rea-upload-error' }, '预览解析失败：' + attachment.preview.error) : null,
+      attachment.preview.headers.length ? h('div', { className: 'rea-preview-scroll' },
+        h('table', null,
+          h('thead', null, h('tr', null, attachment.preview.headers.map((head, index) => h('th', { key: index }, head)))),
+          h('tbody', null, attachment.preview.rows.map((row, rowIndex) => h('tr', { key: rowIndex },
+            row.map((cell, cellIndex) => h('td', { key: cellIndex }, cell))))),
+        ),
+      ) : null,
+      attachment.preview.headers.length > 1 ? h('div', { className: 'rea-mapping-controls' },
+        h('label', null, '第一比较列 ', h('select', { value: selectedBefore, onChange: (event) => updateMapping(event.currentTarget.value, selectedAfter) },
+          h('option', { value: '' }, '请选择'),
+          attachment.preview.headers.map((head) => h('option', { key: 'b-' + head, value: head }, head)),
+        )),
+        h('label', null, '第二比较列 ', h('select', { value: selectedAfter, onChange: (event) => updateMapping(selectedBefore, event.currentTarget.value) },
+          h('option', { value: '' }, '请选择'),
+          attachment.preview.headers.map((head) => h('option', { key: 'a-' + head, value: head }, head)),
+        )),
+      ) : null,
+      selectedBefore && selectedAfter && selectedBefore === selectedAfter ? h('p', { className: 'rea-upload-error' }, '两列不能相同。') : null,
+    ) : null,
     error ? h('p', { className: 'rea-upload-error', role: 'alert' }, error) : null,
   );
 }

@@ -3,8 +3,8 @@
   "title": "Data quality profile",
   "type": "object",
   "required": [
-    "run_id", "file_name", "file_size_bytes", "file_sha256", "row_count", "columns",
-    "design", "pairing_basis", "pairing_key", "pairing_key_stats", "row_order_confirmed",
+    "run_id", "file_name", "file_size_bytes", "file_sha256", "import_provenance", "row_count", "columns",
+    "design", "data_layout", "group_column", "value_column", "pairing_basis", "pairing_key", "pairing_key_stats", "row_order_confirmed",
     "before_column", "after_column", "before_numeric_count", "after_numeric_count",
     "before_missing_count", "after_missing_count", "before_non_numeric_count", "after_non_numeric_count",
     "complete_pair_count", "dropped_incomplete_pairs", "available_before_count", "available_after_count",
@@ -15,6 +15,7 @@
     "file_name": {"type": "string"},
     "file_size_bytes": {"type": "integer", "minimum": 0},
     "file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "import_provenance": {"type": ["object", "null"]},
     "row_count": {"type": "integer", "minimum": 0},
     "columns": {
       "type": "array",
@@ -33,6 +34,9 @@
       }
     },
     "design": {"enum": ["paired", "independent"]},
+    "data_layout": {"enum": ["wide", "long"]},
+    "group_column": {"type": ["string", "null"]},
+    "value_column": {"type": ["string", "null"]},
     "pairing_basis": {"enum": ["id_column", "user_confirmed_row_order", "not_applicable"]},
     "pairing_key": {"type": ["string", "null"]},
     "pairing_key_stats": {

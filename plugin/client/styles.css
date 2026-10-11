@@ -297,3 +297,42 @@
 @media (prefers-reduced-motion: reduce) {
   .rea-drop-prompt, .rea-attachment-chip, .rea-run-form button { transition: none; }
 }
+.rea-secondary-button {
+  margin-top: .75rem;
+  padding: .55rem .85rem;
+  border: 1px solid rgba(105, 228, 207, .4);
+  border-radius: .6rem;
+  color: #b9f9ee;
+  background: rgba(17, 43, 50, .7);
+  cursor: pointer;
+}
+.rea-secondary-button:disabled { opacity: .55; cursor: wait; }
+.rea-recent-runs { display: grid; gap: .4rem; margin-top: .75rem; }
+.rea-recent-runs button {
+  width: 100%;
+  padding: .55rem .7rem;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: .5rem;
+  color: inherit;
+  background: rgba(255,255,255,.04);
+  text-align: left;
+  cursor: pointer;
+}
+.rea-recent-runs button:hover { border-color: rgba(105,228,207,.6); }
+.rea-verdict-direction { font-weight: 600; }
+.rea-encoding-choice { display: flex; align-items: center; gap: .45rem; margin-top: .5rem; font-size: .8rem; }
+.rea-encoding-choice select, .rea-mapping-controls select {
+  max-width: 13rem;
+  padding: .3rem .45rem;
+  border: 1px solid rgba(255,255,255,.22);
+  border-radius: .4rem;
+  color: inherit;
+  background: #18353d;
+}
+.rea-upload-preview { margin-top: .75rem; font-size: .78rem; }
+.rea-upload-preview p { margin: .35rem 0; }
+.rea-preview-scroll { max-height: 11rem; overflow: auto; border: 1px solid rgba(255,255,255,.12); border-radius: .5rem; }
+.rea-preview-scroll table { border-collapse: collapse; white-space: nowrap; font-size: .76rem; }
+.rea-preview-scroll th, .rea-preview-scroll td { padding: .3rem .45rem; border-right: 1px solid rgba(255,255,255,.12); border-bottom: 1px solid rgba(255,255,255,.1); }
+.rea-mapping-controls { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: .55rem; }
+.rea-mapping-controls label { display: flex; align-items: center; gap: .3rem; }

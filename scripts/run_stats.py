@@ -15,7 +15,7 @@ from scipy import stats
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from statistics_support import build_chart_data, build_sensitivity_analyses
+from statistics_support import build_chart_data, build_sensitivity_analyses, build_distribution_diagnostics, build_standardized_effect_interval, build_missing_sensitivity
 
 
 VERSION = "0.3.0"
@@ -95,12 +95,17 @@ def run(args):
         frame.columns = [str(name).strip() for name in frame.columns]
         if frame.empty and len(frame.columns) == 0:
             raise ValueError("CSV has no header or data rows.")
-        if args.before not in frame.columns:
+        if args.data_layout == "wide" and args.before not in frame.columns:
             raise ValueError(f'Column "{args.before}" was not found.')
-        if args.after not in frame.columns:
+        if args.data_layout == "wide" and args.after not in frame.columns:
             raise ValueError(f'Column "{args.after}" was not found.')
         if args.before == args.after:
             raise ValueError("Before and after columns must be different.")
+        if args.data_layout == "long":
+            if args.design != "independent" or not args.group_column or not args.value_column:
+                raise ValueError("Long layout requires independent design, group_column, and value_column.")
+            if args.group_column == args.value_column or args.group_column not in frame.columns or args.value_column not in frame.columns:
+                raise ValueError("The long-layout group and value columns must be distinct CSV headers.")
 
         pairing_basis = "not_applicable"
         if args.design == "paired":
@@ -108,10 +113,28 @@ def run(args):
         elif args.pairing_key or args.row_order_confirmed:
             raise ValueError("Independent analysis must not specify paired-data mapping options.")
 
-        before_values, missing_before_mask = parse_numeric_column(frame, args.before)
-        after_values, missing_after_mask = parse_numeric_column(frame, args.after)
+        if args.data_layout == "long":
+            labels = frame[args.group_column].astype(str).str.strip()
+            valid = labels.isin([args.before, args.after])
+            if not bool(valid.all()):
+                raise ValueError("Long-layout group values must match exactly the two selected group labels.")
+            before_values, missing_before_mask = parse_numeric_column(frame.loc[labels == args.before], args.value_column)
+            after_values, missing_after_mask = parse_numeric_column(frame.loc[labels == args.after], args.value_column)
+        else:
+            before_values, missing_before_mask = parse_numeric_column(frame, args.before)
+            after_values, missing_after_mask = parse_numeric_column(frame, args.after)
         missing_before = int(missing_before_mask.sum())
         missing_after = int(missing_after_mask.sum())
+        missing_sensitivity = None
+        if args.missing_sensitivity_policy == "scale_bounds":
+            before_for_bounds = [None if missing else float(value) for value, missing in zip(before_values, missing_before_mask)]
+            after_for_bounds = [None if missing else float(value) for value, missing in zip(after_values, missing_after_mask)]
+            missing_sensitivity = build_missing_sensitivity(args.design, before_for_bounds, after_for_bounds, args.outcome_min, args.outcome_max)
+        if args.outcome_min is not None:
+            observed = np.concatenate([before_values[~missing_before_mask], after_values[~missing_after_mask]])
+            outside = int(np.count_nonzero((observed < args.outcome_min) | (observed > args.outcome_max)))
+            if outside:
+                raise ValueError(f"{outside} observed measurement(s) fall outside the user-confirmed outcome range [{args.outcome_min}, {args.outcome_max}]. Correct the CSV or confirm the true scale before analysis.")
 
         if args.design == "paired":
             incomplete = missing_before_mask | missing_after_mask
@@ -203,7 +226,11 @@ def run(args):
 
         sensitivity_analyses = build_sensitivity_analyses(args.design, [float(value) for value in x], [float(value) for value in y])
         chart_data = build_chart_data(args.design, [float(value) for value in x], [float(value) for value in y])
+        distribution_diagnostics = build_distribution_diagnostics(args.design, [float(value) for value in x], [float(value) for value in y])
+        standardized_effect = build_standardized_effect_interval(args.design, effect_size, int(n_before), int(n_after), args.alpha)
         notes = [
+            "Hedges g and its normal-approximation interval are supplementary standardized summaries; the interval is approximate and does not determine the raw-unit practical-threshold verdict.",
+            "IQR-fence counts and moment skewness are descriptive diagnostics; no observations were automatically removed or methods switched on that basis.",
             "Two-sided t-test of a zero mean difference; the p-value does not test the practical threshold.",
             "The confidence interval assumes the selected t-test model is appropriate for the design and data.",
         ]
@@ -253,6 +280,9 @@ def run(args):
             "notes": notes,
             "sensitivity_analyses": sensitivity_analyses,
             "chart_data": chart_data,
+            "distribution_diagnostics": distribution_diagnostics,
+            "standardized_effect": standardized_effect,
+            "missing_sensitivity": missing_sensitivity,
         }
         print(json.dumps(output, ensure_ascii=False, allow_nan=False))
         return 0
@@ -266,14 +296,24 @@ def main():
     parser.add_argument("--before", required=True, help="Column for before/control measurements")
     parser.add_argument("--after", required=True, help="Column for after/treatment measurements")
     parser.add_argument("--design", choices=["paired", "independent"], required=True)
+    parser.add_argument("--data-layout", choices=["wide", "long"], default="wide")
+    parser.add_argument("--group-column", default="")
+    parser.add_argument("--value-column", default="")
     parser.add_argument("--pairing-key", default="", help="Unique ID column for explicitly matched observations")
     parser.add_argument("--row-order-confirmed", action="store_true", help="Use row order only when the user explicitly confirmed it identifies matching units")
     parser.add_argument("--allow-incomplete-cases", action="store_true", help="Exclude incomplete observations only after explicit user approval")
     parser.add_argument("--alpha", type=float, default=0.05)
+    parser.add_argument("--outcome-min", type=float)
+    parser.add_argument("--outcome-max", type=float)
+    parser.add_argument("--missing-sensitivity-policy", choices=["none", "scale_bounds"], default="none")
     args = parser.parse_args()
 
     if not 0 < args.alpha < 1:
         return emit_error("alpha must be greater than 0 and less than 1.")
+    if (args.outcome_min is None) != (args.outcome_max is None) or (args.outcome_min is not None and (not math.isfinite(args.outcome_min) or not math.isfinite(args.outcome_max) or args.outcome_min >= args.outcome_max)):
+        return emit_error("Provide both finite outcome bounds with minimum less than maximum.")
+    if args.missing_sensitivity_policy == "scale_bounds" and args.outcome_min is None:
+        return emit_error("scale_bounds sensitivity requires an outcome range.")
     if args.design == "paired" and not args.pairing_key and not args.row_order_confirmed:
         return emit_error("Paired analysis requires a pairing key or explicit user-confirmed row-order mapping.")
     if args.design == "independent" and (args.pairing_key or args.row_order_confirmed):

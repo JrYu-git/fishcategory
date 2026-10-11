@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { rm } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { classifyCell, isMissingValue, parseCsv } from '../lib/csv.mjs';
 import {
   createRunDirectory,
@@ -19,6 +19,16 @@ function validateProfileArgs(args) {
   }
   if (args.before_column === args.after_column) throw new Error('before_column and after_column must be different.');
   if (!['paired', 'independent'].includes(args.design)) throw new Error('design must be paired or independent.');
+  const layout = args.data_layout ?? 'wide';
+  if (!['wide', 'long'].includes(layout)) throw new Error('data_layout must be wide or long.');
+  if (layout === 'long') {
+    if (args.design !== 'independent') throw new Error('Long layout currently supports two independent groups only.');
+    if (typeof args.group_column !== 'string' || !args.group_column.trim() ||
+        typeof args.value_column !== 'string' || !args.value_column.trim() ||
+        args.group_column === args.value_column) {
+      throw new Error('Long layout requires distinct group_column and value_column headers.');
+    }
+  }
   if (typeof args.pairing_key !== 'string') throw new Error('pairing_key must be a string; use an empty string when no ID column is used.');
   if (typeof args.row_order_confirmed !== 'boolean') throw new Error('row_order_confirmed must be true or false.');
   if (args.design === 'paired') {
@@ -79,16 +89,48 @@ function keySummary(dataRows, keyIndex) {
   return { unique_count: seen.size, missing_count: missingCount, duplicate_count: duplicateCount };
 }
 
+async function readImportProvenance(file, outputHash) {
+  if (!/^(?:normalized|did-changes)-[0-9a-f-]{36}\.csv$/u.test(file.fileName)) return null;
+  let metadata;
+  try {
+    metadata = JSON.parse(await readFile(file.absolutePath.slice(0, -4) + '.source.json', 'utf8'));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw new Error('The normalized CSV source metadata is unreadable. Normalize the source files again.');
+  }
+  if (metadata?.schema_version !== 1 || metadata.output_sha256 !== outputHash ||
+      !Array.isArray(metadata.source_files) || metadata.source_files.length !== 2) {
+    throw new Error('The normalized CSV source metadata does not match the CSV. Normalize the source files again.');
+  }
+  for (const source of metadata.source_files) {
+    if (typeof source?.path !== 'string' || !/^[0-9a-f]{64}$/u.test(source.sha256 ?? '')) {
+      throw new Error('The normalized CSV source metadata is invalid.');
+    }
+    const original = await resolveWorkspaceCsv(source.path, file.root);
+    const input = await readUtf8File(original.absolutePath);
+    if (sha256(input.bytes) !== source.sha256) throw new Error('A normalized CSV source file changed after conversion. Normalize it again.');
+  }
+  return metadata;
+}
+
 export async function profileData(args, { workspaceRoot } = {}) {
   validateProfileArgs(args);
 
   const file = await resolveWorkspaceCsv(args.file_path, workspaceRoot);
   const { bytes, text } = await readUtf8File(file.absolutePath);
+  const fileHash = sha256(bytes);
+  const importProvenance = await readImportProvenance(file, fileHash);
   const rows = parseCsv(text, { maxRows: MAX_CSV_ROWS });
   const headers = rows[0].map((header) => header.trim());
   const dataRows = rows.slice(1);
   const issues = [];
   const warnings = [];
+  if (importProvenance && (args.data_layout !== 'long' ||
+      importProvenance.source_files[0]?.group !== args.before_column ||
+      importProvenance.source_files[1]?.group !== args.after_column ||
+      importProvenance.before_rows + importProvenance.after_rows !== dataRows.length)) {
+    issues.push('The normalized CSV source mapping does not match the selected long-layout groups. Normalize again or correct the group mapping.');
+  }
 
   if (headers.some((header) => header === '')) issues.push('One or more column names are empty. Give every CSV column a name.');
   const duplicateHeaders = headers.filter((name, index) => headers.indexOf(name) !== index);
@@ -103,28 +145,49 @@ export async function profileData(args, { workspaceRoot } = {}) {
     issues.push(`${malformedRows.length} CSV data row(s) have a different number of cells than the header; first affected row(s): ${malformedRows.slice(0, 10).join(', ')}.`);
   }
 
-  const beforeIndex = headers.indexOf(args.before_column);
-  const afterIndex = headers.indexOf(args.after_column);
+  const layout = args.data_layout ?? 'wide';
+  const groupIndex = layout === 'long' ? headers.indexOf(args.group_column) : -1;
+  const valueIndex = layout === 'long' ? headers.indexOf(args.value_column) : -1;
+  const beforeIndex = layout === 'wide' ? headers.indexOf(args.before_column) : valueIndex;
+  const afterIndex = layout === 'wide' ? headers.indexOf(args.after_column) : valueIndex;
   const keyName = args.pairing_key.trim();
   const keyIndex = keyName ? headers.indexOf(keyName) : -1;
-  if (beforeIndex < 0) issues.push(`Column "${args.before_column}" was not found.`);
-  if (afterIndex < 0) issues.push(`Column "${args.after_column}" was not found.`);
+  if (layout === 'wide' && beforeIndex < 0) issues.push(`Column "${args.before_column}" was not found.`);
+  if (layout === 'wide' && afterIndex < 0) issues.push(`Column "${args.after_column}" was not found.`);
+  if (layout === 'long' && groupIndex < 0) issues.push(`Group column "${args.group_column}" was not found.`);
+  if (layout === 'long' && valueIndex < 0) issues.push(`Value column "${args.value_column}" was not found.`);
   if (keyName && keyIndex < 0) issues.push(`Pairing key column "${keyName}" was not found.`);
   if (keyName && [beforeIndex, afterIndex].includes(keyIndex)) issues.push('The pairing key must be a separate column from the measurements.');
 
   const columns = headers.map((name, index) => summarizeColumn(name, index, dataRows));
-  const beforeColumn = columns[beforeIndex] ?? null;
-  const afterColumn = columns[afterIndex] ?? null;
+  let beforeColumn = columns[beforeIndex] ?? null;
+  let afterColumn = columns[afterIndex] ?? null;
+  if (layout === 'long' && groupIndex >= 0 && valueIndex >= 0) {
+    const groupRows = [[], []];
+    const unexpectedGroups = [];
+    dataRows.forEach((row, index) => {
+      const group = String(row[groupIndex] ?? '').trim();
+      if (group === args.before_column) groupRows[0].push(row);
+      else if (group === args.after_column) groupRows[1].push(row);
+      else unexpectedGroups.push(index + 1);
+    });
+    if (unexpectedGroups.length) issues.push(`Long-layout group values must be exactly "${args.before_column}" or "${args.after_column}"; first unexpected data row(s): ${unexpectedGroups.slice(0, 10).join(', ')}.`);
+    beforeColumn = summarizeColumn(args.before_column, valueIndex, groupRows[0]);
+    afterColumn = summarizeColumn(args.after_column, valueIndex, groupRows[1]);
+  }
   const beforeMissing = beforeColumn?.missing_count ?? 0;
   const afterMissing = afterColumn?.missing_count ?? 0;
   const beforeNonNumeric = beforeColumn?.non_numeric_count ?? 0;
   const afterNonNumeric = afterColumn?.non_numeric_count ?? 0;
 
-  if (beforeNonNumeric > 0) {
+  if (beforeNonNumeric > 0 && layout === 'wide') {
     issues.push(`The before column contains ${beforeNonNumeric} non-numeric value(s); first affected data row(s): ${firstRowsWith(dataRows, beforeIndex, 'nonnumeric').join(', ')}. Correct them before analysis.`);
   }
-  if (afterNonNumeric > 0) {
+  if (afterNonNumeric > 0 && layout === 'wide') {
     issues.push(`The after column contains ${afterNonNumeric} non-numeric value(s); first affected data row(s): ${firstRowsWith(dataRows, afterIndex, 'nonnumeric').join(', ')}. Correct them before analysis.`);
+  }
+  if (layout === 'long' && (beforeNonNumeric > 0 || afterNonNumeric > 0)) {
+    issues.push(`Long-layout value column contains ${beforeNonNumeric + afterNonNumeric} non-numeric measurement(s). Correct the affected rows before analysis.`);
   }
 
   let pairingKeyStats = null;
@@ -167,15 +230,18 @@ export async function profileData(args, { workspaceRoot } = {}) {
 
   const run = await createRunDirectory(file.root);
   const inspectedAt = new Date().toISOString();
-  const fileHash = sha256(bytes);
   const profile = {
     run_id: run.runId,
     file_name: basename(file.fileName),
     file_size_bytes: bytes.length,
     file_sha256: fileHash,
+    import_provenance: importProvenance,
     row_count: dataRows.length,
     columns,
     design: args.design,
+    data_layout: layout,
+    group_column: layout === 'long' ? args.group_column : null,
+    value_column: layout === 'long' ? args.value_column : null,
     pairing_basis: pairingBasis,
     pairing_key: keyName || null,
     pairing_key_stats: pairingKeyStats,
@@ -205,6 +271,7 @@ export async function profileData(args, { workspaceRoot } = {}) {
       workspace_relative_path: file.relativePath,
       file_size_bytes: bytes.length,
       file_sha256: fileHash,
+      import_provenance: importProvenance,
       row_count: dataRows.length,
       inspected_at: inspectedAt,
       source_csv_copied: false,

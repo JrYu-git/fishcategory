@@ -6,10 +6,11 @@ const REQUIRED_FIELDS = [
   'missing_after', 'dropped_incomplete_pairs', 'dropped_before', 'dropped_after', 'non_numeric_before',
   'non_numeric_after', 'notes', 'run_id', 'file_name', 'file_sha256', 'analysis_request', 'analyzed_at',
   'excluded_record_count', 'exclusion_log_file', 'exclusion_log_sha256', 'provenance', 'sensitivity_analyses', 'chart_data',
+  'distribution_diagnostics', 'standardized_effect', 'missing_sensitivity',
 ];
 const OPTIONAL_FIELDS = ['input_source'];
 const ALLOWED_FIELDS = new Set([...REQUIRED_FIELDS, ...OPTIONAL_FIELDS]);
-const LEGACY_ADDITION_FIELDS = new Set(['sensitivity_analyses', 'chart_data']);
+const LEGACY_ADDITION_FIELDS = new Set(['sensitivity_analyses', 'chart_data', 'distribution_diagnostics', 'standardized_effect', 'missing_sensitivity']);
 const SENSITIVITY_METHODS = new Set(['wilcoxon_signed_rank_v1', 'paired_sign_test_v1', 'mann_whitney_u_v1']);
 const P_VALUE_METHODS = new Set([
   'exact_conditional_sign_permutation', 'normal_approximation_continuity_corrected_tie_aware',
@@ -40,8 +41,11 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
   const extra = keys.filter((field) => !ALLOWED_FIELDS.has(field));
   if (missing.length) invalid(`required fields are missing: ${missing.join(', ')}.`);
   if (extra.length) invalid(`unexpected fields were returned: ${extra.join(', ')}.`);
-  if (allowLegacy && LEGACY_ADDITION_FIELDS.some((field) => Object.hasOwn(result, field)) && LEGACY_ADDITION_FIELDS.some((field) => !Object.hasOwn(result, field))) {
-    invalid('legacy visualization and sensitivity fields must either both be absent or both be present.');
+  if (allowLegacy && (
+    Object.hasOwn(result, 'sensitivity_analyses') !== Object.hasOwn(result, 'chart_data') ||
+    Object.hasOwn(result, 'distribution_diagnostics') !== Object.hasOwn(result, 'standardized_effect')
+  )) {
+    invalid('legacy supplementary analysis fields must be present in complete pairs.');
   }
 
   for (const field of ['implementation_version', 'before_column', 'after_column', 'test', 'alternative', 'effect_size_name', 'run_id', 'file_name', 'file_sha256', 'analyzed_at']) {
@@ -136,11 +140,58 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
       if (item.counts.reduce((sum, count) => sum + count, 0) !== item.n) invalid('histogram counts do not sum to the series sample size.');
     }
   }
+  if (Object.hasOwn(result, 'distribution_diagnostics')) {
+    const expected = result.design === 'paired' ? ['before', 'after', 'difference'] : ['before', 'after'];
+    if (!Array.isArray(result.distribution_diagnostics) ||
+        !sameJson(result.distribution_diagnostics.map((item) => item?.series_id), expected)) {
+      invalid('distribution diagnostic series do not match the design.');
+    }
+    for (const item of result.distribution_diagnostics) {
+      const fields = ['series_id', 'n', 'minimum', 'maximum', 'iqr_lower_fence', 'iqr_upper_fence', 'outlier_count', 'moment_skewness'];
+      if (!item || !sameJson(Object.keys(item).sort(), fields.sort())) invalid('a distribution diagnostic has missing or unexpected fields.');
+      requireCount(item.n, 'diagnostic n', 2);
+      requireCount(item.outlier_count, 'diagnostic outlier_count');
+      if (item.outlier_count > item.n) invalid('diagnostic outlier count exceeds n.');
+      for (const field of ['minimum', 'maximum', 'iqr_lower_fence', 'iqr_upper_fence']) if (!finite(item[field])) invalid(`diagnostic ${field} must be finite.`);
+      if (item.minimum > item.maximum || item.iqr_lower_fence > item.iqr_upper_fence) invalid('diagnostic bounds are reversed.');
+      if (item.moment_skewness !== null && !finite(item.moment_skewness)) invalid('diagnostic skewness must be finite or null.');
+    }
+    if (result.distribution_diagnostics[0].n !== result.n_before ||
+        result.distribution_diagnostics[1].n !== result.n_after) invalid('diagnostic sample counts differ from the analysis.');
+  }
+  if (Object.hasOwn(result, 'standardized_effect')) {
+    const item = result.standardized_effect;
+    if (!item || !sameJson(Object.keys(item).sort(), ['hedges_g', 'confidence_interval', 'method'].sort()) ||
+        !['hedges_g_normal_approximation', 'undefined_zero_standardizer', 'not_estimable_small_df'].includes(item.method)) {
+      invalid('standardized effect summary is invalid.');
+    }
+    if (item.hedges_g !== null && !finite(item.hedges_g)) invalid('Hedges g must be finite or null.');
+    if (!Array.isArray(item.confidence_interval) || item.confidence_interval.length !== 2) invalid('Hedges g interval is invalid.');
+    const [low, high] = item.confidence_interval;
+    if (item.hedges_g === null ? (low !== null || high !== null) :
+      (!finite(low) || !finite(high) || low > item.hedges_g || high < item.hedges_g)) {
+      invalid('Hedges g interval is inconsistent.');
+    }
+  }
+  if (Object.hasOwn(result, 'missing_sensitivity')) {
+    const item = result.missing_sensitivity;
+    if (item !== null) {
+      const fields = ['method_id', 'lower_bound', 'upper_bound', 'missing_measurement_count', 'scale_minimum', 'scale_maximum', 'interpretation'];
+      if (!sameJson(Object.keys(item).sort(), fields.sort()) || item.method_id !== 'outcome_range_worst_case_mean_bounds_v1') invalid('missing sensitivity has invalid fields.');
+      for (const field of ['lower_bound', 'upper_bound', 'scale_minimum', 'scale_maximum']) if (!finite(item[field])) invalid(`missing sensitivity ${field} must be finite.`);
+      if (item.lower_bound > item.upper_bound || item.scale_minimum >= item.scale_maximum) invalid('missing sensitivity bounds are reversed.');
+      requireCount(item.missing_measurement_count, 'missing sensitivity missing count');
+      requireNonEmptyString(item.interpretation, 'missing sensitivity interpretation');
+    }
+  }
 
   if (request && profile && inputSummary) {
     if (result.run_id !== runId || profile.run_id !== runId || inputSummary.run_id !== runId || request.run_id !== runId) invalid('artifacts do not share the requested run_id.');
     if (!profile.ready_for_analysis) invalid('the saved profile is not ready for analysis.');
     if (result.design !== request.design || result.design !== profile.design) invalid('design differs from the saved request or profile.');
+    if ((request.data_layout ?? 'wide') !== (profile.data_layout ?? 'wide') ||
+        (request.group_column ?? null) !== (profile.group_column ?? null) ||
+        (request.value_column ?? null) !== (profile.value_column ?? null)) invalid('data layout differs from the saved profile.');
     const expectedMethod = request.design === 'paired' ? 'paired_t_test_mean_difference_v1' : 'welch_t_test_mean_difference_v1';
     const expectedTest = request.design === 'paired' ? 'paired_t_test' : 'welch_independent_t_test';
     const expectedEffect = request.design === 'paired' ? 'cohens_dz' : 'cohens_d';
@@ -149,6 +200,16 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
     if (result.before_column !== request.before_column || result.before_column !== profile.before_column || result.after_column !== request.after_column || result.after_column !== profile.after_column) invalid('measurement columns differ from the saved request or profile.');
     if ((result.pairing_key ?? null) !== (request.pairing_key ?? null) || (result.pairing_key ?? null) !== (profile.pairing_key ?? null)) invalid('pairing key differs from the saved request or profile.');
     if (Math.abs(result.alpha - request.alpha) > 1e-12) invalid('alpha differs from the saved analysis plan.');
+    if ((request.missing_sensitivity_policy ?? 'none') === 'scale_bounds') {
+      if (!result.missing_sensitivity || !request.outcome_range ||
+          result.missing_sensitivity.scale_minimum !== request.outcome_range.minimum ||
+          result.missing_sensitivity.scale_maximum !== request.outcome_range.maximum ||
+          result.missing_sensitivity.missing_measurement_count !== result.missing_before + result.missing_after) {
+        invalid('missing sensitivity does not match the saved range and missing counts.');
+      }
+    } else if (result.missing_sensitivity !== null && Object.hasOwn(result, 'missing_sensitivity')) {
+      invalid('unplanned missing sensitivity was returned.');
+    }
     if (!sameJson(result.analysis_request, request)) invalid('embedded analysis_request differs from the saved plan.');
     if (result.file_sha256 !== request.file_sha256 || result.file_sha256 !== profile.file_sha256 || result.file_sha256 !== inputSummary.file_sha256) invalid('file hash differs across the request, profile, and input summary.');
     if (result.file_name !== inputSummary.file_name || inputSummary.source_csv_copied !== false) invalid('file identity differs from the input summary.');
@@ -166,7 +227,13 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
       if (result.n_complete_pairs !== null || result.dropped_incomplete_pairs !== null) invalid('independent results must not report paired counts.');
       if (result.n_before !== profile.available_before_count || result.n_after !== profile.available_after_count) invalid('independent sample counts differ from the profile.');
       if (result.dropped_before !== profile.before_missing_count || result.dropped_after !== profile.after_missing_count) invalid('independent exclusion counts differ from the profile.');
-      if (result.n_before + result.dropped_before !== result.n_rows || result.n_after + result.dropped_after !== result.n_rows) invalid('independent included and excluded counts do not match the profiled row count.');
+      if ((request.data_layout ?? 'wide') === 'long') {
+        if (result.n_before + result.dropped_before + result.n_after + result.dropped_after !== result.n_rows) {
+          invalid('long-layout group counts do not sum to the profiled row count.');
+        }
+      } else if (result.n_before + result.dropped_before !== result.n_rows || result.n_after + result.dropped_after !== result.n_rows) {
+        invalid('independent included and excluded counts do not match the profiled row count.');
+      }
       if (result.excluded_record_count < Math.max(result.missing_before, result.missing_after) || result.excluded_record_count > result.missing_before + result.missing_after) invalid('independent exclusion-log count is inconsistent with missing-value counts.');
     }
     const differenceTolerance = 1e-9 * Math.max(1, Math.abs(result.mean_difference_after_minus_before), Math.abs(result.mean_before), Math.abs(result.mean_after));

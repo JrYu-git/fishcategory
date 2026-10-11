@@ -3,26 +3,39 @@
   "title": "User-confirmed analysis request",
   "type": "object",
   "required": [
-    "run_id", "file_path", "file_sha256", "before_column", "after_column", "design", "pairing_key", "pairing_basis",
-    "row_order_confirmed", "outcome_name", "outcome_unit", "meaningful_improvement_threshold", "improvement_direction",
-    "threshold_predeclared", "allow_incomplete_cases", "alpha", "study_suitability", "archive_input_snapshot", "warnings", "saved_at"
+    "run_id", "file_path", "file_sha256", "import_provenance", "before_column", "after_column", "design", "data_layout", "group_column", "value_column", "pairing_key", "pairing_basis",
+    "row_order_confirmed", "outcome_name", "outcome_unit", "outcome_range", "meaningful_improvement_threshold", "improvement_direction",
+    "threshold_predeclared", "allow_incomplete_cases", "missing_sensitivity_policy", "alpha", "study_suitability", "archive_input_snapshot", "warnings", "saved_at"
   ],
   "properties": {
     "run_id": {"type": "string", "format": "uuid"},
     "file_path": {"type": "string", "minLength": 1},
     "file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "import_provenance": {"type": ["object", "null"]},
     "before_column": {"type": "string", "minLength": 1},
     "after_column": {"type": "string", "minLength": 1},
     "design": {"enum": ["paired", "independent"]},
+    "data_layout": {"enum": ["wide", "long"]},
+    "group_column": {"type": ["string", "null"]},
+    "value_column": {"type": ["string", "null"]},
     "pairing_key": {"type": ["string", "null"]},
     "pairing_basis": {"enum": ["id_column", "user_confirmed_row_order", "not_applicable"]},
     "row_order_confirmed": {"type": "boolean"},
     "outcome_name": {"type": "string", "minLength": 1},
     "outcome_unit": {"type": "string", "minLength": 1},
+    "outcome_range": {
+      "oneOf": [
+        {"type": "null"},
+        {"type": "object", "required": ["minimum", "maximum"], "properties": {
+          "minimum": {"type": "number"}, "maximum": {"type": "number"}
+        }, "additionalProperties": false}
+      ]
+    },
     "meaningful_improvement_threshold": {"type": "number", "exclusiveMinimum": 0},
     "improvement_direction": {"enum": ["increase", "decrease"]},
     "threshold_predeclared": {"type": "boolean"},
     "allow_incomplete_cases": {"type": "boolean"},
+    "missing_sensitivity_policy": {"enum": ["none", "scale_bounds"]},
     "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
     "study_suitability": {
       "type": "object",

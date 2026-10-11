@@ -23,10 +23,20 @@ function validateArgs(args) {
   if (!['increase', 'decrease'].includes(args.improvement_direction)) throw new Error('improvement_direction must be increase or decrease.');
   if (typeof args.threshold_predeclared !== 'boolean') throw new Error('threshold_predeclared must be true or false.');
   if (typeof args.allow_incomplete_cases !== 'boolean') throw new Error('allow_incomplete_cases must be true or false.');
+  if (args.missing_sensitivity_policy !== undefined && !['none', 'scale_bounds'].includes(args.missing_sensitivity_policy)) {
+    throw new Error('missing_sensitivity_policy must be none or scale_bounds.');
+  }
+  if (args.missing_sensitivity_policy === 'scale_bounds' && (args.outcome_min === undefined || args.outcome_max === undefined)) {
+    throw new Error('scale_bounds sensitivity requires an explicitly confirmed outcome range.');
+  }
   if (typeof args.alpha !== 'number' || !Number.isFinite(args.alpha) || args.alpha <= 0 || args.alpha >= 1) {
     throw new Error('alpha must be a number greater than 0 and less than 1.');
   }
   if (typeof args.archive_input_snapshot !== 'boolean') throw new Error('archive_input_snapshot must be true or false; true requires explicit user consent to retain the CSV.');
+  if ((args.outcome_min !== undefined || args.outcome_max !== undefined) &&
+      (!Number.isFinite(args.outcome_min) || !Number.isFinite(args.outcome_max) || args.outcome_min >= args.outcome_max)) {
+    throw new Error('Provide both finite outcome_min and outcome_max with outcome_min < outcome_max.');
+  }
   const suitability = args.study_suitability;
   if (!suitability || typeof suitability !== 'object' || Array.isArray(suitability)) throw new Error('study_suitability must contain the user-confirmed analysis assumptions.');
   if (suitability.outcome_type !== 'continuous') throw new Error('This workflow supports continuous numeric outcomes only. Choose a method designed for binary, ordinal, count, or categorical outcomes.');
@@ -124,18 +134,24 @@ export async function saveAnalysisRequest(args, { workspaceRoot } = {}) {
     run_id: args.run_id,
     file_path: inputSummary.workspace_relative_path,
     file_sha256: inputSummary.file_sha256,
+    import_provenance: profile.import_provenance ?? null,
     before_column: profile.before_column,
     after_column: profile.after_column,
     design: profile.design,
+    data_layout: profile.data_layout ?? 'wide',
+    group_column: profile.group_column ?? null,
+    value_column: profile.value_column ?? null,
     pairing_key: profile.pairing_key,
     pairing_basis: profile.pairing_basis,
     row_order_confirmed: profile.row_order_confirmed,
     outcome_name: args.outcome_name.trim(),
     outcome_unit: args.outcome_unit.trim(),
+    outcome_range: args.outcome_min === undefined ? null : { minimum: args.outcome_min, maximum: args.outcome_max },
     meaningful_improvement_threshold: args.meaningful_improvement_threshold,
     improvement_direction: args.improvement_direction,
     threshold_predeclared: args.threshold_predeclared,
     allow_incomplete_cases: args.allow_incomplete_cases,
+    missing_sensitivity_policy: args.missing_sensitivity_policy ?? 'none',
     alpha: args.alpha,
     study_suitability: {
       outcome_type: args.study_suitability.outcome_type,

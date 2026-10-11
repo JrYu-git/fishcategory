@@ -18,6 +18,9 @@ function projectProfile(profile) {
   if (!profile) return null;
   return {
     design: profile.design,
+    data_layout: profile.data_layout ?? 'wide',
+    group_column: profile.group_column ?? null,
+    value_column: profile.value_column ?? null,
     before_column: profile.before_column,
     after_column: profile.after_column,
     pairing_basis: profile.pairing_basis,
@@ -42,10 +45,13 @@ function projectRequest(request) {
   return {
     outcome_name: request.outcome_name,
     outcome_unit: request.outcome_unit,
+    outcome_range: request.outcome_range ?? null,
+    import_provenance: request.import_provenance ?? null,
     meaningful_improvement_threshold: request.meaningful_improvement_threshold,
     improvement_direction: request.improvement_direction,
     threshold_predeclared: request.threshold_predeclared,
     allow_incomplete_cases: request.allow_incomplete_cases,
+    missing_sensitivity_policy: request.missing_sensitivity_policy ?? 'none',
     alpha: request.alpha,
     study_suitability: request.study_suitability ?? null,
     archive_input_snapshot: request.archive_input_snapshot ?? false,
@@ -94,6 +100,9 @@ async function projectAnalysis(analysis, runDirectory, relativeDirectory) {
     notes: analysis.notes,
     sensitivity_analyses: analysis.sensitivity_analyses ?? [],
     chart_data: analysis.chart_data ?? null,
+    distribution_diagnostics: analysis.distribution_diagnostics ?? [],
+    standardized_effect: analysis.standardized_effect ?? null,
+    missing_sensitivity: analysis.missing_sensitivity ?? null,
     provenance: analysis.provenance,
   };
 }
@@ -102,6 +111,8 @@ function projectVerdict(verdict) {
   if (!verdict) return null;
   return {
     category: verdict.category,
+    effect_direction: verdict.effect_direction ?? null,
+    meaningful_worsening_supported: verdict.meaningful_worsening_supported ?? false,
     summary: verdict.summary,
     reasons: verdict.reasons,
     limitations: verdict.limitations,

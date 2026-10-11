@@ -1,42 +1,42 @@
 {
-  "name": "research-evidence-agent",
-  "version": "0.6.0",
-  "description": "An evidence-first Agnes Harness plugin with paired and two-group independent statistics, sensitivity methods, and charts.",
-  "private": true,
-  "license": "MIT",
-  "type": "module",
-  "exports": "./plugin/index.mjs",
-  "files": [
-    "plugin/**",
-    "scripts/run_stats.py",
-    "scripts/run_stats_portable.py",
-    "scripts/statistics_support.py",
-    "schemas/**",
-    "skills/**",
-    "workflow/**",
-    "docs/**",
-    "examples/**",
-    "evals/**",
-    "requirements.txt",
-    "README.md"
-  ],
-  "agnes": {
-    "plugins": [
-      {
-        "export": "researchEvidenceAgent",
-        "id": "ext:research-evidence-agent/evidence-adjudication",
-        "runtime": "in-process",
-        "inject": [
-          "extension",
-          "skills"
-        ]
-      }
-    ],
-    "clientDescriptors": [
-      {
-        "rowId": "ext:research-evidence-agent/evidence-adjudication",
-        "path": "./plugin/agnes.client.json"
-      }
-    ]
-  }
+    "name":  "research-evidence-agent",
+    "version":  "0.7.0",
+    "description":  "An evidence-first Agnes Harness plugin for paired and two-group continuous outcomes, with diagnostics, controlled pre-post change-score comparisons, and safe design gates.",
+    "private":  true,
+    "license":  "MIT",
+    "type":  "module",
+    "exports":  "./plugin/index.mjs",
+    "files":  [
+                  "plugin/**",
+                  "scripts/run_stats.py",
+                  "scripts/run_stats_portable.py",
+                  "scripts/statistics_support.py",
+                  "schemas/**",
+                  "skills/**",
+                  "workflow/**",
+                  "docs/**",
+                  "examples/**",
+                  "evals/**",
+                  "requirements.txt",
+                  "README.md"
+              ],
+    "agnes":  {
+                  "plugins":  [
+                                  {
+                                      "export":  "researchEvidenceAgent",
+                                      "id":  "ext:research-evidence-agent/evidence-adjudication",
+                                      "runtime":  "in-process",
+                                      "inject":  [
+                                                     "extension",
+                                                     "skills"
+                                                 ]
+                                  }
+                              ],
+                  "clientDescriptors":  [
+                                            {
+                                                "rowId":  "ext:research-evidence-agent/evidence-adjudication",
+                                                "path":  "./plugin/agnes.client.json"
+                                            }
+                                        ]
+              }
 }

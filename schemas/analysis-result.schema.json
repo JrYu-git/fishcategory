@@ -38,6 +38,9 @@
     "notes",
     "sensitivity_analyses",
     "chart_data",
+    "distribution_diagnostics",
+    "standardized_effect",
+    "missing_sensitivity",
     "run_id",
     "file_name",
     "file_sha256",
@@ -264,6 +267,39 @@
         },
         "additionalProperties": false
       }
+    },
+    "distribution_diagnostics": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["series_id", "n", "minimum", "maximum", "iqr_lower_fence", "iqr_upper_fence", "outlier_count", "moment_skewness"],
+        "properties": {
+          "series_id": {"enum": ["before", "after", "difference"]},
+          "n": {"type": "integer", "minimum": 2},
+          "minimum": {"type": "number"},
+          "maximum": {"type": "number"},
+          "iqr_lower_fence": {"type": "number"},
+          "iqr_upper_fence": {"type": "number"},
+          "outlier_count": {"type": "integer", "minimum": 0},
+          "moment_skewness": {"type": ["number", "null"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "standardized_effect": {
+      "type": "object",
+      "required": ["hedges_g", "confidence_interval", "method"],
+      "properties": {
+        "hedges_g": {"type": ["number", "null"]},
+        "confidence_interval": {"type": "array", "items": {"type": ["number", "null"]}, "minItems": 2, "maxItems": 2},
+        "method": {"enum": ["hedges_g_normal_approximation", "undefined_zero_standardizer", "not_estimable_small_df"]}
+      },
+      "additionalProperties": false
+    },
+    "missing_sensitivity": {
+      "type": ["object", "null"]
     },
     "chart_data": {
       "type": "object",

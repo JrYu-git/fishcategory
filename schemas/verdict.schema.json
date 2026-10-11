@@ -3,12 +3,14 @@
   "title": "Evidence verdict",
   "type": "object",
   "required": [
-    "run_id", "category", "summary", "reasons", "limitations", "next_step",
+    "run_id", "category", "effect_direction", "meaningful_worsening_supported", "summary", "reasons", "limitations", "next_step",
     "adjudication_rule", "analysis_sha256", "saved_at"
   ],
   "properties": {
     "run_id": {"type": "string", "format": "uuid"},
     "category": {"enum": ["meaningful_improvement_supported", "no_meaningful_improvement_detected", "not_enough_evidence"]},
+    "effect_direction": {"enum": ["increase", "decrease", "no_change"]},
+    "meaningful_worsening_supported": {"type": "boolean"},
     "summary": {"type": "string", "minLength": 1},
     "reasons": {"type": "array", "items": {"type": "string", "minLength": 1}},
     "limitations": {"type": "array", "items": {"type": "string", "minLength": 1}},

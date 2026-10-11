@@ -4,6 +4,8 @@ import { listRecentRuns } from './tools/list_recent_runs.mjs';
 import { saveAnalysisRequest } from './tools/save_analysis_request.mjs';
 import { runStats } from './tools/run_stats.mjs';
 import { saveVerdict } from './tools/save_verdict.mjs';
+import { normalizeIndependentCsv } from './tools/normalize_independent_csv.mjs';
+import { normalizeControlledPrepost } from './tools/normalize_controlled_prepost.mjs';
 import { readAdjudicationSnapshot, SNAPSHOT_SERVICE } from './services/adjudication.mjs';
 import { uploadWorkspaceCsv, MAX_BROWSER_UPLOAD_BYTES } from './lib/workspace.mjs';
 
@@ -55,16 +57,33 @@ const profileParameters = object({
   design: string('Study design confirmed by the user.', { enum: ['paired', 'independent'] }),
   pairing_key: string('For paired data, the unique ID column; use an empty string only when the user confirmed row-order pairing or for independent data.', { maxLength: 256 }),
   row_order_confirmed: boolean('True only when the user explicitly confirms that CSV row order maps the same experimental units; false for ID-keyed paired data and independent groups.'),
-});
+  data_layout: string('wide for two measurement columns; long for group/value rows with exactly two independent groups.', { enum: ['wide', 'long'] }),
+  group_column: string('Exact group header for long layout; leave absent for wide layout.', { maxLength: 256 }),
+  value_column: string('Exact numeric outcome header for long layout; leave absent for wide layout.', { maxLength: 256 }),
+}, ['file_path', 'before_column', 'after_column', 'design', 'pairing_key', 'row_order_confirmed']);
+
+const normalizeParameters = object({
+  input_mode: string('wide for a two-column CSV, or two_files for one column in each of two CSV files.', { enum: ['wide', 'two_files'] }),
+  file_path: string('First source CSV inside the active workspace.', { maxLength: 4096 }),
+  second_file_path: string('Second source CSV for two_files mode.', { maxLength: 4096 }),
+  before_column: string('Exact header for the first group measurement.', { maxLength: 256 }),
+  after_column: string('Exact header for the second group measurement.', { maxLength: 256 }),
+  before_group: string('User-confirmed label for the first independent group.', { maxLength: 128 }),
+  after_group: string('User-confirmed label for the second independent group.', { maxLength: 128 }),
+  trailing_blanks_are_structural: boolean('True only when the user confirms trailing blank cells are padding rather than missing measurements. Interior blanks are always preserved as missing.'),
+}, ['input_mode', 'file_path', 'before_column', 'after_column', 'before_group', 'after_group', 'trailing_blanks_are_structural']);
 
 const analysisRequestParameters = object({
   run_id: string('Exact UUID returned by a successful profile_data result. Do not create or guess a run ID.', { maxLength: 36, pattern: RUN_ID_PATTERN }),
   outcome_name: string('User-confirmed name of the primary outcome.', { maxLength: 256 }),
   outcome_unit: string('User-confirmed outcome and practical threshold unit.', { maxLength: 128 }),
+  outcome_min: number('Optional lower bound of the valid outcome scale. Provide both outcome_min and outcome_max before analysis.'),
+  outcome_max: number('Optional upper bound of the valid outcome scale. Provide both outcome_min and outcome_max before analysis.'),
   meaningful_improvement_threshold: number('Smallest practically meaningful improvement, as a positive number in outcome units.', { exclusiveMinimum: 0 }),
   improvement_direction: string('Which direction is an improvement.', { enum: ['increase', 'decrease'] }),
   threshold_predeclared: boolean('Whether the threshold was fixed before results were viewed.'),
   allow_incomplete_cases: boolean('True only after the user explicitly agrees that incomplete observations may be excluded.'),
+  missing_sensitivity_policy: string('Optional prespecified missing-data sensitivity analysis. scale_bounds requires outcome_min and outcome_max.', { enum: ['none', 'scale_bounds'] }),
   alpha: number('Two-sided test alpha; default to 0.05 unless the user specified another value.', { exclusiveMinimum: 0, exclusiveMaximum: 1 }),
   study_suitability: object({
     outcome_type: string('User-confirmed scale of the primary outcome. This workflow supports continuous numeric outcomes only.', { enum: ['continuous'] }),
@@ -74,10 +93,22 @@ const analysisRequestParameters = object({
     no_additional_repeated_measures_confirmed: boolean('True only when the CSV does not contain additional repeated measurements beyond the selected two conditions/time points.'),
   }),
   archive_input_snapshot: boolean('True only when the user explicitly agrees to retain an exact copy of this CSV in the local run artifacts for later recovery and reproducibility. Default false.'),
-});
+}, ['run_id', 'outcome_name', 'outcome_unit', 'meaningful_improvement_threshold', 'improvement_direction', 'threshold_predeclared', 'allow_incomplete_cases', 'alpha', 'study_suitability', 'archive_input_snapshot']);
 
 const runParameters = object({
   run_id: string('Exact UUID returned by a successful profile_data result and linked to a saved analysis request.', { maxLength: 36, pattern: RUN_ID_PATTERN }),
+});
+
+const controlledPrepostParameters = object({
+  file_path: string('Long-format source CSV inside the active workspace.', { maxLength: 4096 }),
+  unit_column: string('Participant or experimental-unit ID column.', { maxLength: 256 }),
+  group_column: string('Two-level control/intervention group column.', { maxLength: 256 }),
+  time_column: string('Two-level baseline/follow-up time column.', { maxLength: 256 }),
+  value_column: string('Continuous outcome column.', { maxLength: 256 }),
+  control_group: string('Exact control-group label.', { maxLength: 128 }),
+  intervention_group: string('Exact intervention-group label.', { maxLength: 128 }),
+  baseline_time: string('Exact baseline-time label.', { maxLength: 128 }),
+  followup_time: string('Exact follow-up-time label.', { maxLength: 128 }),
 });
 
 const verdictParameters = object({
@@ -216,6 +247,9 @@ const SERVICE_SCHEMA = {
             type: 'object',
             properties: {
               design: { enum: ['paired', 'independent'] },
+              data_layout: { enum: ['wide', 'long'] },
+              group_column: { type: ['string', 'null'] },
+              value_column: { type: ['string', 'null'] },
               before_column: { type: 'string' },
               after_column: { type: 'string' },
               pairing_basis: { enum: ['id_column', 'user_confirmed_row_order', 'not_applicable'] },
@@ -233,7 +267,7 @@ const SERVICE_SCHEMA = {
               issues: { type: 'array', items: { type: 'string' } },
               warnings: { type: 'array', items: { type: 'string' } },
             },
-            required: ['design', 'before_column', 'after_column', 'pairing_basis', 'pairing_key', 'row_order_confirmed', 'ready_for_analysis', 'row_count', 'before_missing_count', 'after_missing_count', 'before_non_numeric_count', 'after_non_numeric_count', 'complete_pair_count', 'available_before_count', 'available_after_count', 'issues', 'warnings'],
+            required: ['design', 'data_layout', 'group_column', 'value_column', 'before_column', 'after_column', 'pairing_basis', 'pairing_key', 'row_order_confirmed', 'ready_for_analysis', 'row_count', 'before_missing_count', 'after_missing_count', 'before_non_numeric_count', 'after_non_numeric_count', 'complete_pair_count', 'available_before_count', 'available_after_count', 'issues', 'warnings'],
             additionalProperties: false,
           },
         ],
@@ -246,10 +280,13 @@ const SERVICE_SCHEMA = {
             properties: {
               outcome_name: { type: 'string' },
               outcome_unit: { type: 'string' },
+              outcome_range: { type: ['object', 'null'] },
+              import_provenance: { type: ['object', 'null'] },
               meaningful_improvement_threshold: { type: 'number' },
               improvement_direction: { enum: ['increase', 'decrease'] },
               threshold_predeclared: { type: 'boolean' },
               allow_incomplete_cases: { type: 'boolean' },
+              missing_sensitivity_policy: { enum: ['none', 'scale_bounds'] },
               alpha: { type: 'number' },
               study_suitability: {
                 anyOf: [
@@ -270,7 +307,7 @@ const SERVICE_SCHEMA = {
               },
               archive_input_snapshot: { type: 'boolean' },
             },
-            required: ['outcome_name', 'outcome_unit', 'meaningful_improvement_threshold', 'improvement_direction', 'threshold_predeclared', 'allow_incomplete_cases', 'alpha', 'study_suitability', 'archive_input_snapshot'],
+            required: ['outcome_name', 'outcome_unit', 'outcome_range', 'import_provenance', 'meaningful_improvement_threshold', 'improvement_direction', 'threshold_predeclared', 'allow_incomplete_cases', 'missing_sensitivity_policy', 'alpha', 'study_suitability', 'archive_input_snapshot'],
             additionalProperties: false,
           },
         ],
@@ -369,6 +406,9 @@ const SERVICE_SCHEMA = {
                   },
                 ],
               },
+              distribution_diagnostics: { type: 'array', items: { type: 'object' } },
+              standardized_effect: { type: ['object', 'null'] },
+              missing_sensitivity: { type: ['object', 'null'] },
               provenance: {
                 type: 'object',
                 properties: {
@@ -384,7 +424,7 @@ const SERVICE_SCHEMA = {
                 additionalProperties: false,
               },
             },
-            required: ['design', 'method_id', 'before_column', 'after_column', 'file_name', 'file_sha256', 'input_source', 'mean_before', 'mean_after', 'mean_difference_after_minus_before', 'mean_difference_ci', 'confidence_level', 'statistic', 'degrees_of_freedom', 'p_value', 'effect_size_name', 'effect_size', 'alpha', 'n_rows', 'n_before', 'n_after', 'n_complete_pairs', 'missing_before', 'missing_after', 'dropped_incomplete_pairs', 'dropped_before', 'dropped_after', 'excluded_record_count', 'exclusion_log_artifact', 'exclusion_log_sha256', 'exclusion_preview', 'notes', 'sensitivity_analyses', 'chart_data', 'provenance'],
+            required: ['design', 'method_id', 'before_column', 'after_column', 'file_name', 'file_sha256', 'input_source', 'mean_before', 'mean_after', 'mean_difference_after_minus_before', 'mean_difference_ci', 'confidence_level', 'statistic', 'degrees_of_freedom', 'p_value', 'effect_size_name', 'effect_size', 'alpha', 'n_rows', 'n_before', 'n_after', 'n_complete_pairs', 'missing_before', 'missing_after', 'dropped_incomplete_pairs', 'dropped_before', 'dropped_after', 'excluded_record_count', 'exclusion_log_artifact', 'exclusion_log_sha256', 'exclusion_preview', 'notes', 'sensitivity_analyses', 'chart_data', 'distribution_diagnostics', 'standardized_effect', 'missing_sensitivity', 'provenance'],
             additionalProperties: false,
           },
         ],
@@ -396,13 +436,15 @@ const SERVICE_SCHEMA = {
             type: 'object',
             properties: {
               category: { enum: ['meaningful_improvement_supported', 'no_meaningful_improvement_detected', 'not_enough_evidence'] },
+              effect_direction: { enum: ['increase', 'decrease', 'no_change', null] },
+              meaningful_worsening_supported: { type: 'boolean' },
               summary: { type: 'string' },
               reasons: { type: 'array', items: { type: 'string' } },
               limitations: { type: 'array', items: { type: 'string' } },
               next_step: { type: 'string' },
               saved_at: { type: 'string' },
             },
-            required: ['category', 'summary', 'reasons', 'limitations', 'next_step', 'saved_at'],
+            required: ['category', 'effect_direction', 'meaningful_worsening_supported', 'summary', 'reasons', 'limitations', 'next_step', 'saved_at'],
             additionalProperties: false,
           },
         ],
@@ -414,12 +456,35 @@ const SERVICE_SCHEMA = {
 };
 
 const UPLOAD_SERVICE = 'evidence.uploadcsv';
+const HISTORY_SERVICE = 'evidence.recentRuns';
+const HISTORY_SERVICE_SCHEMA = {
+  inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+  outputSchema: {
+    type: 'object',
+    properties: {
+      runs: { type: 'array', maxItems: 10, items: {
+        type: 'object',
+        properties: {
+          run_id: { type: 'string', pattern: RUN_ID_PATTERN },
+          state: { type: 'string' },
+          file_name: { type: ['string', 'null'] },
+          updated_at: { type: 'string' },
+        },
+        required: ['run_id', 'state', 'file_name', 'updated_at'],
+        additionalProperties: false,
+      } },
+    },
+    required: ['runs'],
+    additionalProperties: false,
+  },
+};
 const UPLOAD_SERVICE_SCHEMA = {
   inputSchema: {
     type: 'object',
     properties: {
       file_name: { type: 'string', minLength: 1, maxLength: 255 },
       content_base64: { type: 'string', minLength: 1, maxLength: Math.ceil(MAX_BROWSER_UPLOAD_BYTES / 3) * 4 },
+      source_encoding: { enum: ['utf-8', 'gb18030', 'utf-16le'] },
     },
     required: ['file_name', 'content_base64'],
     additionalProperties: false,
@@ -431,8 +496,22 @@ const UPLOAD_SERVICE_SCHEMA = {
       relative_path: { type: 'string' },
       size_bytes: { type: 'integer' },
       encoding: { type: 'string' },
+      source_encoding: { type: 'string' },
+      source_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+      stored_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+      preview: {
+        type: 'object',
+        properties: {
+          headers: { type: 'array', items: { type: 'string' } },
+          rows: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
+          header_count: { type: 'integer' },
+          error: { type: ['string', 'null'] },
+        },
+        required: ['headers', 'rows', 'header_count', 'error'],
+        additionalProperties: false,
+      },
     },
-    required: ['file_name', 'relative_path', 'size_bytes', 'encoding'],
+    required: ['file_name', 'relative_path', 'size_bytes', 'encoding', 'source_encoding', 'source_sha256', 'stored_sha256', 'preview'],
     additionalProperties: false,
   },
 };
@@ -452,6 +531,26 @@ export const researchEvidenceAgent = {
       meta: toolMeta('never'),
       async execute(args) {
         return executeTool('profile_data', () => profileData(args, { workspaceRoot: agnes.ctx.info.cwd }));
+      },
+    });
+
+    agnes.registerTool({
+      name: 'normalize_independent_csv',
+      description: 'Convert a wide two-group CSV or two separate group CSV files into an auditable long-layout CSV. Preserves interior missing cells, records both source hashes, and treats trailing blanks as structural only with explicit user confirmation. Pass the returned mapping to profile_data.',
+      parameters: normalizeParameters,
+      meta: toolMeta('never'),
+      async execute(args) {
+        return executeTool('normalize_independent_csv', () => normalizeIndependentCsv(args, { workspaceRoot: agnes.ctx.info.cwd }));
+      },
+    });
+
+    agnes.registerTool({
+      name: 'normalize_controlled_prepost',
+      description: 'Convert a four-cell long-format two-group/two-time continuous study into one change score per experimental unit. Validates unique unit/group/time keys, preserves missing change scores, and records the source hash, exact transformation, and causal assumptions. The resulting independent comparison estimates the difference in mean changes; it does not prove causation.',
+      parameters: controlledPrepostParameters,
+      meta: toolMeta('never'),
+      async execute(args) {
+        return executeTool('normalize_controlled_prepost', () => normalizeControlledPrepost(args, { workspaceRoot: agnes.ctx.info.cwd }));
       },
     });
 
@@ -504,6 +603,19 @@ export const researchEvidenceAgent = {
       maxResultBytes: 256 * 1024,
       async handler(input, serviceContext) {
         return readAdjudicationSnapshot(input.run_id, serviceContext.cwd);
+      },
+    });
+
+    ctx.services.register({
+      name: HISTORY_SERVICE,
+      kind: 'query',
+      inputSchema: HISTORY_SERVICE_SCHEMA.inputSchema,
+      outputSchema: HISTORY_SERVICE_SCHEMA.outputSchema,
+      timeoutMs: 5000,
+      maxResultBytes: 16 * 1024,
+      async handler(_input, serviceContext) {
+        const history = await listRecentRuns({}, { workspaceRoot: serviceContext.cwd });
+        return { runs: history.runs.map(({ run_id, state, file_name, updated_at }) => ({ run_id, state, file_name, updated_at })) };
       },
     });
 

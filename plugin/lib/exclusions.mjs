@@ -5,20 +5,29 @@ import { readJsonArtifact, sha256, writeJsonArtifact } from './workspace.mjs';
 
 const LOG_FILE = 'exclusion-log.json';
 
-export function buildExclusionLog(csvText, { runId, fileSha256, design, beforeColumn, afterColumn } = {}) {
+export function buildExclusionLog(csvText, { runId, fileSha256, design, beforeColumn, afterColumn, dataLayout = 'wide', groupColumn = null, valueColumn = null } = {}) {
   const rows = parseCsv(csvText);
   if (rows.length < 1) throw new Error('CSV has no header row.');
   const headers = rows[0].map((name) => String(name).trim());
   const beforeIndex = headers.indexOf(beforeColumn);
   const afterIndex = headers.indexOf(afterColumn);
-  if (beforeIndex < 0 || afterIndex < 0) throw new Error('The selected measurement columns were not found while building the exclusion log.');
+  const groupIndex = headers.indexOf(groupColumn);
+  const valueIndex = headers.indexOf(valueColumn);
+  if (dataLayout === 'wide' && (beforeIndex < 0 || afterIndex < 0)) throw new Error('The selected measurement columns were not found while building the exclusion log.');
+  if (dataLayout === 'long' && (groupIndex < 0 || valueIndex < 0)) throw new Error('The selected long-layout columns were not found while building the exclusion log.');
   const records = [];
   for (let index = 1; index < rows.length; index += 1) {
     const row = rows[index];
     if (row.length !== headers.length) throw new Error(`CSV data record ${index} has a different number of cells than its header.`);
     const missingColumns = [];
-    if (isMissingValue(row[beforeIndex])) missingColumns.push(beforeColumn);
-    if (isMissingValue(row[afterIndex])) missingColumns.push(afterColumn);
+    if (dataLayout === 'long') {
+      const group = String(row[groupIndex]).trim();
+      if (![beforeColumn, afterColumn].includes(group)) throw new Error(`Unexpected group label in CSV data record ${index}.`);
+      if (isMissingValue(row[valueIndex])) missingColumns.push(group);
+    } else {
+      if (isMissingValue(row[beforeIndex])) missingColumns.push(beforeColumn);
+      if (isMissingValue(row[afterIndex])) missingColumns.push(afterColumn);
+    }
     if (missingColumns.length) {
       records.push({
         data_row_number: index,
@@ -32,6 +41,9 @@ export function buildExclusionLog(csvText, { runId, fileSha256, design, beforeCo
     run_id: runId,
     file_sha256: fileSha256,
     design,
+    data_layout: dataLayout,
+    group_column: groupColumn,
+    value_column: valueColumn,
     before_column: beforeColumn,
     after_column: afterColumn,
     row_count: rows.length - 1,
@@ -74,6 +86,9 @@ export async function readVerifiedExclusionLog(runDirectory, analysis) {
     log.run_id !== analysis.run_id ||
     log.file_sha256 !== analysis.file_sha256 ||
     log.design !== analysis.design ||
+    (log.data_layout ?? 'wide') !== (analysis.analysis_request?.data_layout ?? 'wide') ||
+    (log.group_column ?? null) !== (analysis.analysis_request?.group_column ?? null) ||
+    (log.value_column ?? null) !== (analysis.analysis_request?.value_column ?? null) ||
     log.before_column !== analysis.before_column ||
     log.after_column !== analysis.after_column ||
     log.row_count !== analysis.n_rows ||
