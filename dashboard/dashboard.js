@@ -280,6 +280,9 @@ function renderProfile(profile, request, analysis) {
   addKeyValue(details, '缺失值', `前/组 1：${profile.before_missing_count ?? '—'} · 后/组 2：${profile.after_missing_count ?? '—'}`);
   addKeyValue(details, '非数值单元格', `前/组 1：${profile.before_non_numeric_count ?? '—'} · 后/组 2：${profile.after_non_numeric_count ?? '—'}`);
   card.append(details);
+  if ((profile.group_summaries?.length || 0) > 2) {
+    appendGroupTable(card, '独立组检查', ['组别', '有效数值', '缺失', '非数值'], profile.group_summaries.map((group) => [group.label, group.numeric_count, group.missing_count, group.non_numeric_count]));
+  }
   appendList(card, '数据质量问题', profile.issues, 'text-list issue-list');
   appendList(card, '注意事项', profile.warnings, 'text-list warning-list');
   if (request) {
@@ -330,6 +333,40 @@ function renderDecision(snapshot, request, analysis, verdict) {
   if (snapshot?.state === 'complete' && verdict?.saved_at) appendParagraph(card, `保存时间：${safeDate(verdict.saved_at)}`, 'saved-at');
 }
 
+function appendGroupTable(parent, title, headers, rows) {
+  const section = element('section', 'group-analysis-section');
+  section.append(element('h3', '', title));
+  const table = element('table', 'group-analysis-table');
+  const head = element('thead');
+  const headerRow = element('tr');
+  for (const label of headers) headerRow.append(element('th', '', label));
+  head.append(headerRow);
+  table.append(head);
+  const body = element('tbody');
+  for (const row of rows) {
+    const tr = element('tr');
+    for (const value of row) tr.append(element('td', '', String(value)));
+    body.append(tr);
+  }
+  table.append(body);
+  section.append(table);
+  parent.append(section);
+}
+
+function renderGroupAnalysis(parent, groupAnalysis, request) {
+  if (!groupAnalysis) return;
+  const omnibus = groupAnalysis.omnibus;
+  const primary = groupAnalysis.primary_contrast;
+  const section = element('section', 'group-analysis-section');
+  section.append(element('h3', '', '多组总体检验与校正比较'));
+  section.append(element('p', '', `Welch 单因素方差分析：F(${fmt(omnibus.df_numerator)}, ${fmt(omnibus.df_denominator, 2)}) = ${fmt(omnibus.statistic, 3)}，p ${pFmt(omnibus.p_value)}。`));
+  section.append(element('p', '', `主比较：${primary.comparison_group} − ${primary.reference_group} = ${fmt(primary.mean_difference)}${unit(request)}；Holm 校正 p ${pFmt(primary.p_value_holm)}；Bonferroni 同时置信区间 [${fmt(primary.confidence_interval[0])}, ${fmt(primary.confidence_interval[1])}]${unit(request)}。`));
+  parent.append(section);
+  appendGroupTable(parent, '各组描述统计', ['组别', '有效 n', '缺失', '均值', '标准差'], groupAnalysis.groups.map((group) => [group.label, group.n, group.missing, fmt(group.mean), fmt(group.standard_deviation)]));
+  appendGroupTable(parent, '所有两两比较（差值 = 组 2 − 组 1）', ['比较', '均值差', 'Welch t', 'df', '原始 p', 'Holm 校正 p', 'Bonferroni 同时区间'], groupAnalysis.pairwise_comparisons.map((item) => [`${item.group_2} − ${item.group_1}`, fmt(item.mean_difference), fmt(item.statistic, 3), fmt(item.degrees_of_freedom, 2), pFmt(item.p_value), pFmt(item.p_value_holm), `[${fmt(item.confidence_interval[0])}, ${fmt(item.confidence_interval[1])}]`]));
+  appendParagraph(parent, `多重比较方法：${groupAnalysis.multiplicity.p_value_method}；置信区间：${groupAnalysis.multiplicity.confidence_interval_method}。整体检验用于判断是否存在组间差异；实际意义裁决使用预先选定主比较的同时置信区间与阈值对照。`, 'group-analysis-note');
+}
+
 function renderAnalysis(analysis, request) {
   const card = byId('analysis-card');
   card.replaceChildren(cardHeading('STATISTICAL ANALYSIS', '统计结果', '查看主分析估计、区间和敏感性分析'));
@@ -338,8 +375,8 @@ function renderAnalysis(analysis, request) {
     return;
   }
   const metrics = element('div', 'analysis-metrics');
-  addKeyValue(metrics, analysis.design === 'paired' ? '前测均值' : '组 1 均值', `${fmt(analysis.mean_before)}${unit(request)}`);
-  addKeyValue(metrics, analysis.design === 'paired' ? '后测均值' : '组 2 均值', `${fmt(analysis.mean_after)}${unit(request)}`);
+  addKeyValue(metrics, analysis.design === 'paired' ? '前测均值' : analysis.group_analysis?.primary_contrast?.reference_group || '组 1 均值', `${fmt(analysis.mean_before)}${unit(request)}`);
+  addKeyValue(metrics, analysis.design === 'paired' ? '后测均值' : analysis.group_analysis?.primary_contrast?.comparison_group || '组 2 均值', `${fmt(analysis.mean_after)}${unit(request)}`);
   addKeyValue(metrics, '平均差异', `${fmt(analysis.mean_difference_after_minus_before)}${unit(request)}`);
   const ci = analysis.mean_difference_ci;
   addKeyValue(metrics, `${Math.round((analysis.confidence_level || 0.95) * 100)}% 置信区间`, Array.isArray(ci) && ci.length === 2 ? `[${fmt(ci[0])}, ${fmt(ci[1])}]${unit(request)}` : '未提供');
@@ -348,6 +385,7 @@ function renderAnalysis(analysis, request) {
   addKeyValue(metrics, analysis.effect_size_name || '效应量', fmt(analysis.effect_size));
   addKeyValue(metrics, '分析方法', analysis.method_id || '未提供');
   card.append(metrics);
+  renderGroupAnalysis(card, analysis.group_analysis, request);
   if (analysis.notes?.length) appendList(card, '方法说明', analysis.notes, 'text-list');
   if (analysis.sensitivity_analyses?.length) {
     const sensitivity = element('div', 'sensitivity-list');
@@ -492,15 +530,16 @@ function markdownReport(snapshot) {
   const request = snapshot.request || {};
   const analysis = snapshot.analysis || {};
   const verdict = snapshot.verdict || {};
+  const markdownCell = (value) => String(value ?? '').replace(/\|/gu, '\\|').replace(/[\r\n]+/gu, ' ');
   const ci = Array.isArray(analysis.mean_difference_ci) ? analysis.mean_difference_ci.map((value) => fmt(value)).join('–') : '未提供';
   const lines = [
     '# 科研证据裁决报告', '', `- 运行 ID：${snapshot.run_id}`,
     `- 研究设计：${designLabels[profile.design || analysis.design] || profile.design || analysis.design || '未提供'}`,
     `- 结局：${request.outcome_name || '未提供'}${request.outcome_unit ? `（${request.outcome_unit}）` : ''}`,
-    `- 纳入样本：${analysis.n_complete_pairs ?? analysis.n_before ?? analysis.n_rows ?? '未提供'}`,
-    `- 均值差：${fmt(analysis.mean_difference_after_minus_before)} ${request.outcome_unit || ''}`,
-    `- ${Math.round((analysis.confidence_level || 0.95) * 100)}% CI：${ci}`,
-    `- 统计量：${fmt(analysis.statistic)}，df=${fmt(analysis.degrees_of_freedom, 2)}，p=${pFmt(analysis.p_value)}`,
+    `- 纳入样本：${analysis.group_analysis ? `${analysis.group_analysis.groups.length} 组；总 N ${analysis.group_analysis.groups.reduce((sum, group) => sum + group.n, 0)}` : (analysis.n_complete_pairs ?? analysis.n_before ?? analysis.n_rows ?? '未提供')}`,
+    `- ${analysis.group_analysis ? '主比较均值差' : '均值差'}：${fmt(analysis.mean_difference_after_minus_before)} ${request.outcome_unit || ''}`,
+    `- ${analysis.group_analysis ? 'Bonferroni 同时区间' : `${Math.round((analysis.confidence_level || 0.95) * 100)}% CI`}：${ci}`,
+    `- 统计量：${fmt(analysis.statistic)}，df=${fmt(analysis.degrees_of_freedom, 2)}，p=${pFmt(analysis.p_value)}${analysis.group_analysis ? '（Holm 校正）' : ''}`,
     `- 效应量：${analysis.effect_size_name || '未提供'} ${fmt(analysis.effect_size)}`,
     `- 实际意义阈值：${fmt(request.meaningful_improvement_threshold)} ${request.outcome_unit || ''}`,
     `- 裁决：${verdictLabels[verdict.category] || verdict.category || '尚未保存'}`,
@@ -509,6 +548,21 @@ function markdownReport(snapshot) {
     ...(verdict.limitations || []).map((item) => `- ${item}`), '', '## 下一步', '', verdict.next_step || '未提供', '',
     '本报告基于保存的汇总统计结果；请结合研究设计和数据质量解释，不将观察性前后变化直接表述为因果效果。',
   ];
+  if (analysis.group_analysis) {
+    const groups = analysis.group_analysis;
+    lines.splice(lines.length - 1, 0,
+      '', '## 多组分析',
+      `- Welch 总体检验：F(${fmt(groups.omnibus.df_numerator)}, ${fmt(groups.omnibus.df_denominator, 2)}) = ${fmt(groups.omnibus.statistic, 3)}，p=${pFmt(groups.omnibus.p_value)}`,
+      `- 主比较：${groups.primary_contrast.comparison_group} − ${groups.primary_contrast.reference_group}，Holm 校正 p=${pFmt(groups.primary_contrast.p_value_holm)}，Bonferroni 同时区间=[${fmt(groups.primary_contrast.confidence_interval[0])}, ${fmt(groups.primary_contrast.confidence_interval[1])}] ${request.outcome_unit || ''}`,
+      '', '### 各组描述统计',
+      '| 组别 | 有效 n | 缺失 | 均值 | 标准差 |', '|---|---:|---:|---:|---:|',
+      ...groups.groups.map((group) => `| ${markdownCell(group.label)} | ${group.n} | ${group.missing} | ${fmt(group.mean)} | ${fmt(group.standard_deviation)} |`),
+      '', '### 全部两两比较（差值 = 组 2 − 组 1）',
+      '| 比较 | 均值差 | 原始 p | Holm 校正 p | Bonferroni 同时区间 |', '|---|---:|---:|---:|---:|',
+      ...groups.pairwise_comparisons.map((item) => `| ${markdownCell(item.group_2)} − ${markdownCell(item.group_1)} | ${fmt(item.mean_difference)} | ${pFmt(item.p_value)} | ${pFmt(item.p_value_holm)} | [${fmt(item.confidence_interval[0])}, ${fmt(item.confidence_interval[1])}] |`),
+      '', `多重比较：${groups.multiplicity.p_value_method}；区间：${groups.multiplicity.confidence_interval_method}。`,
+    );
+  }
   return lines.join('\n');
 }
 

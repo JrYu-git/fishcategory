@@ -12,10 +12,10 @@ EXTENSION_ROOT = Path(__file__).resolve().parents[1]
 RUNNER = EXTENSION_ROOT / "scripts" / "run_stats_portable.py"
 
 
-def run_case(csv_text, design, *, allow_incomplete=False):
+def run_case(csv_text, design, *, allow_incomplete=False, alpha=0.05):
     command = [
         sys.executable, str(RUNNER), "-", "--before=before", "--after=after",
-        f"--design={design}",
+        f"--design={design}", f"--alpha={alpha}",
     ]
     if design == "paired":
         command.append("--pairing-key=unit")
@@ -31,6 +31,27 @@ def run_case(csv_text, design, *, allow_incomplete=False):
     except json.JSONDecodeError as error:
         raise AssertionError(
             f"Runner did not return JSON (exit {completed.returncode}): "
+            f"stdout={completed.stdout!r}; stderr={completed.stderr!r}"
+        ) from error
+    return completed.returncode, payload
+
+
+def run_multigroup_case(csv_text, labels, reference, comparison, *, alpha=0.05):
+    command = [
+        sys.executable, str(RUNNER), "-", f"--before={reference}", f"--after={comparison}",
+        "--design=independent", "--data-layout=long", "--group-column=arm",
+        "--value-column=score", f"--group-labels-json={json.dumps(labels, ensure_ascii=False)}", f"--alpha={alpha}",
+    ]
+    completed = subprocess.run(
+        command, input=csv_text, text=True, encoding="utf-8", errors="replace",
+        env={**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+    )
+    try:
+        payload = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise AssertionError(
+            f"Multi-group runner did not return JSON (exit {completed.returncode}): "
             f"stdout={completed.stdout!r}; stderr={completed.stderr!r}"
         ) from error
     return completed.returncode, payload
@@ -112,12 +133,53 @@ def check_tied_independent_and_missing_gate():
     require(status != 0 and "explicit approval" in error.get("error", ""), "incomplete pairs must stop without explicit approval")
 
 
+def check_multigroup_welch_and_holm():
+    csv_text = (
+        "arm,score\n"
+        "Control,8\nControl,9\nControl,10\nControl,11\nControl,12\n"
+        "Standard,7\nStandard,10\nStandard,11\nStandard,13\nStandard,17\nStandard,15\n"
+        "Enhanced,11\nEnhanced,14\nEnhanced,15\nEnhanced,16\n"
+    )
+    labels = ["Control", "Standard", "Enhanced"]
+    status, result = run_multigroup_case(csv_text, labels, "Control", "Enhanced")
+    require(status == 0, f"multi-group runner failed: {result}")
+    analysis = result["group_analysis"]
+    require(analysis["method_id"] == "welch_one_way_anova_holm_v1", "multi-group method id mismatch")
+    require([group["n"] for group in analysis["groups"]] == [5, 6, 4], "unequal group sizes changed")
+    require(abs(analysis["omnibus"]["statistic"] - 4.56277622535194) < 1e-12, "Welch omnibus statistic mismatch")
+    require(abs(analysis["omnibus"]["p_value"] - 0.0525831963062374) < 1e-12, "Welch omnibus p-value mismatch")
+    require(len(analysis["pairwise_comparisons"]) == 3, "all three pairwise contrasts must be returned")
+    primary = analysis["primary_contrast"]
+    require(primary["reference_group"] == "Control" and primary["comparison_group"] == "Enhanced", "primary contrast labels changed")
+    require(primary["mean_difference"] == 4.0, "primary contrast mean difference mismatch")
+    require(abs(primary["p_value_holm"] - 0.0732178285942181) < 1e-12, "Holm-adjusted primary p-value mismatch")
+    require(result["p_value"] == primary["p_value_holm"], "root p-value must match the adjusted primary contrast")
+    missing = csv_text + "Enhanced,\n"
+    status, error = run_multigroup_case(missing, labels, "Control", "Enhanced")
+    require(status != 0 and "explicit approval" in error.get("error", ""), "multi-group missing values must stop without explicit approval")
+    status, lower_bound = run_multigroup_case(csv_text, labels, "Control", "Enhanced", alpha=1e-12)
+    require(status == 0, f"the minimum supported alpha must run for multi-group intervals: {lower_bound}")
+    require(all(all(value is not None for value in pair["confidence_interval"]) for pair in lower_bound["group_analysis"]["pairwise_comparisons"]), "minimum-alpha intervals must remain finite")
+
+
+def check_alpha_numeric_boundary():
+    csv_text = "unit,before,after\nP1,1,2\nP2,2,4\nP3,3,6\n"
+    status, error = run_case(csv_text, "paired", alpha=1e-20)
+    require(status != 0, "alpha below the supported range must be rejected")
+    require("between 1e-12" in error.get("error", ""), "extreme alpha rejection must explain the supported range")
+    status, result = run_case(csv_text, "paired", alpha=1e-12)
+    require(status == 0, f"the minimum supported alpha must be accepted: {result}")
+    require(all(value is not None for value in result["mean_difference_ci"]), "minimum-alpha paired interval must remain finite")
+
+
 def main():
     checks = [
         check_paired_primary_and_sensitivity,
         check_paired_zeros_and_ties,
         check_independent_rank_test_and_charts,
         check_tied_independent_and_missing_gate,
+        check_multigroup_welch_and_holm,
+        check_alpha_numeric_boundary,
     ]
     for check in checks:
         check()

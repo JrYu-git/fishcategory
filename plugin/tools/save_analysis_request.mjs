@@ -29,8 +29,8 @@ function validateArgs(args) {
   if (args.missing_sensitivity_policy === 'scale_bounds' && (args.outcome_min === undefined || args.outcome_max === undefined)) {
     throw new Error('scale_bounds sensitivity requires an explicitly confirmed outcome range.');
   }
-  if (typeof args.alpha !== 'number' || !Number.isFinite(args.alpha) || args.alpha <= 0 || args.alpha >= 1) {
-    throw new Error('alpha must be a number greater than 0 and less than 1.');
+  if (typeof args.alpha !== 'number' || !Number.isFinite(args.alpha) || args.alpha < 1e-12 || args.alpha >= 1) {
+    throw new Error('alpha must be between 1e-12 (inclusive) and 1 (exclusive) for stable confidence-interval quantiles.');
   }
   if (typeof args.archive_input_snapshot !== 'boolean') throw new Error('archive_input_snapshot must be true or false; true requires explicit user consent to retain the CSV.');
   if ((args.outcome_min !== undefined || args.outcome_max !== undefined) &&
@@ -129,6 +129,9 @@ export async function saveAnalysisRequest(args, { workspaceRoot } = {}) {
   if (profile.file_sha256 !== inputSummary.file_sha256) {
     throw new Error('The input summary and data profile do not agree. Profile the data again before saving an analysis request.');
   }
+  if ((profile.group_labels?.length ?? 0) > 2 && (args.missing_sensitivity_policy ?? 'none') === 'scale_bounds') {
+    throw new Error('Outcome-range missing-data sensitivity is not yet supported for multi-group analyses. Choose missing_sensitivity_policy="none" or use a supported two-group analysis.');
+  }
 
   const request = {
     run_id: args.run_id,
@@ -141,6 +144,7 @@ export async function saveAnalysisRequest(args, { workspaceRoot } = {}) {
     data_layout: profile.data_layout ?? 'wide',
     group_column: profile.group_column ?? null,
     value_column: profile.value_column ?? null,
+    group_labels: profile.group_labels ?? null,
     pairing_key: profile.pairing_key,
     pairing_basis: profile.pairing_basis,
     row_order_confirmed: profile.row_order_confirmed,

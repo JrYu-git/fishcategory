@@ -53,14 +53,15 @@ const object = (properties, required = Object.keys(properties)) => ({
 
 const profileParameters = object({
   file_path: string('CSV path relative to the active workspace; absolute paths are accepted only when they resolve inside that workspace.', { maxLength: 4096 }),
-  before_column: string('Exact CSV header for the before/control measurements.', { maxLength: 256 }),
-  after_column: string('Exact CSV header for the after/treatment measurements.', { maxLength: 256 }),
+  before_column: string('Exact CSV header for paired/wide data; for long independent data, the exact reference-group label used in the primary contrast.', { maxLength: 256 }),
+  after_column: string('Exact CSV header for paired/wide data; for long independent data, the exact comparison-group label used in the primary contrast.', { maxLength: 256 }),
   design: string('Study design confirmed by the user.', { enum: ['paired', 'independent'] }),
   pairing_key: string('For paired data, the unique ID column; use an empty string only when the user confirmed row-order pairing or for independent data.', { maxLength: 256 }),
   row_order_confirmed: boolean('True only when the user explicitly confirms that CSV row order maps the same experimental units; false for ID-keyed paired data and independent groups.'),
-  data_layout: string('wide for two measurement columns; long for group/value rows with exactly two independent groups.', { enum: ['wide', 'long'] }),
+  data_layout: string('wide for two measurement columns; long for independent group/value rows.', { enum: ['wide', 'long'] }),
   group_column: string('Exact group header for long layout; leave absent for wide layout.', { maxLength: 256 }),
   value_column: string('Exact numeric outcome header for long layout; leave absent for wide layout.', { maxLength: 256 }),
+  group_labels: stringArray('For 3–8 long-layout independent groups, list every exact observed label. before_column is the reference and after_column is the prespecified primary comparison; all pairwise comparisons receive multiplicity correction.'),
 }, ['file_path', 'before_column', 'after_column', 'design', 'pairing_key', 'row_order_confirmed']);
 
 const normalizeParameters = object({
@@ -85,7 +86,7 @@ const analysisRequestParameters = object({
   threshold_predeclared: boolean('Whether the threshold was fixed before results were viewed.'),
   allow_incomplete_cases: boolean('True only after the user explicitly agrees that incomplete observations may be excluded.'),
   missing_sensitivity_policy: string('Optional prespecified missing-data sensitivity analysis. scale_bounds requires outcome_min and outcome_max.', { enum: ['none', 'scale_bounds'] }),
-  alpha: number('Two-sided test alpha; default to 0.05 unless the user specified another value.', { exclusiveMinimum: 0, exclusiveMaximum: 1 }),
+  alpha: number('Two-sided test alpha in [1e-12, 1); default to 0.05 unless the user specified another value.', { minimum: 1e-12, exclusiveMaximum: 1 }),
   study_suitability: object({
     outcome_type: string('User-confirmed scale of the primary outcome. This workflow supports continuous numeric outcomes only.', { enum: ['continuous'] }),
     experimental_unit: string('User-confirmed independent experimental unit, such as participant, clinic, or classroom.', { maxLength: 256 }),
@@ -256,6 +257,8 @@ const SERVICE_SCHEMA = {
               data_layout: { enum: ['wide', 'long'] },
               group_column: { type: ['string', 'null'] },
               value_column: { type: ['string', 'null'] },
+              group_labels: { type: ['array', 'null'], items: { type: 'string', maxLength: 128 }, maxItems: 8 },
+              group_summaries: { type: 'array', items: { type: 'object' } },
               before_column: { type: 'string' },
               after_column: { type: 'string' },
               pairing_basis: { enum: ['id_column', 'user_confirmed_row_order', 'not_applicable'] },
@@ -273,7 +276,7 @@ const SERVICE_SCHEMA = {
               issues: { type: 'array', items: { type: 'string' } },
               warnings: { type: 'array', items: { type: 'string' } },
             },
-            required: ['design', 'data_layout', 'group_column', 'value_column', 'before_column', 'after_column', 'pairing_basis', 'pairing_key', 'row_order_confirmed', 'ready_for_analysis', 'row_count', 'before_missing_count', 'after_missing_count', 'before_non_numeric_count', 'after_non_numeric_count', 'complete_pair_count', 'available_before_count', 'available_after_count', 'issues', 'warnings'],
+            required: ['design', 'data_layout', 'group_column', 'value_column', 'group_labels', 'group_summaries', 'before_column', 'after_column', 'pairing_basis', 'pairing_key', 'row_order_confirmed', 'ready_for_analysis', 'row_count', 'before_missing_count', 'after_missing_count', 'before_non_numeric_count', 'after_non_numeric_count', 'complete_pair_count', 'available_before_count', 'available_after_count', 'issues', 'warnings'],
             additionalProperties: false,
           },
         ],
@@ -288,6 +291,7 @@ const SERVICE_SCHEMA = {
               outcome_unit: { type: 'string' },
               outcome_range: { type: ['object', 'null'] },
               import_provenance: { type: ['object', 'null'] },
+              group_labels: { type: ['array', 'null'], items: { type: 'string', maxLength: 128 }, maxItems: 8 },
               meaningful_improvement_threshold: { type: 'number' },
               improvement_direction: { enum: ['increase', 'decrease'] },
               threshold_predeclared: { type: 'boolean' },
@@ -313,7 +317,7 @@ const SERVICE_SCHEMA = {
               },
               archive_input_snapshot: { type: 'boolean' },
             },
-            required: ['outcome_name', 'outcome_unit', 'outcome_range', 'import_provenance', 'meaningful_improvement_threshold', 'improvement_direction', 'threshold_predeclared', 'allow_incomplete_cases', 'missing_sensitivity_policy', 'alpha', 'study_suitability', 'archive_input_snapshot'],
+              required: ['outcome_name', 'outcome_unit', 'outcome_range', 'import_provenance', 'group_labels', 'meaningful_improvement_threshold', 'improvement_direction', 'threshold_predeclared', 'allow_incomplete_cases', 'missing_sensitivity_policy', 'alpha', 'study_suitability', 'archive_input_snapshot'],
             additionalProperties: false,
           },
         ],
@@ -326,6 +330,7 @@ const SERVICE_SCHEMA = {
             properties: {
               design: { enum: ['paired', 'independent'] },
               method_id: { type: 'string' },
+              group_analysis: { type: ['object', 'null'] },
               before_column: { type: 'string' },
               after_column: { type: 'string' },
               file_name: { type: 'string' },
@@ -546,7 +551,7 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'profile_data',
-      description: 'Create a data-quality profile for a CSV inside the active workspace. Prefer a workspace-relative path; absolute paths outside the active workspace are rejected. A successful result returns the run_id required by every later tool.',
+      description: 'Create a data-quality profile for a CSV inside the active workspace. Supports paired/wide data and long independent groups. For 3–8 groups, list every exact label in group_labels and use before_column/after_column for the reference and scientific primary comparison. Prefer a workspace-relative path; a successful result returns the run_id required by later tools.',
       parameters: profileParameters,
       meta: toolMeta('never'),
       async execute(args) {
@@ -586,7 +591,7 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'save_analysis_request',
-      description: 'Record the user-confirmed outcome, practical threshold, missing-case policy, study suitability checks, and test alpha. CSV archival is opt-in and requires explicit user consent. Call only with the exact UUID returned by a successful profile_data result.',
+      description: 'Record the user-confirmed outcome, practical threshold, missing-case policy, study suitability checks, group labels, and test alpha. CSV archival is opt-in and requires explicit user consent. Call only with the exact UUID returned by a successful profile_data result.',
       parameters: analysisRequestParameters,
       meta: toolMeta('idempotent'),
       async execute(args) {
@@ -596,7 +601,7 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'run_stats',
-      description: 'Run the design-appropriate primary t-test and rank-based sensitivity analyses, producing aggregate-only chart summaries, using a saved request and unchanged profiled CSV. Sensitivity p-values do not replace the mean-difference threshold analysis. Call only with the exact UUID returned by a successful profile_data result.',
+      description: 'Run the design-appropriate test: paired/Welch t-test or multi-group Welch ANOVA with all pairwise Welch comparisons, Holm-adjusted p-values, and Bonferroni simultaneous intervals. Produces aggregate-only chart summaries from the unchanged profiled CSV. Sensitivity p-values do not replace the mean-difference threshold analysis. Call only with the exact UUID returned by a successful profile_data result.',
       parameters: runParameters,
       meta: toolMeta('idempotent'),
       async execute(args) {

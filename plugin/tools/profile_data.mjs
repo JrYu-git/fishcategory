@@ -22,12 +22,20 @@ function validateProfileArgs(args) {
   const layout = args.data_layout ?? 'wide';
   if (!['wide', 'long'].includes(layout)) throw new Error('data_layout must be wide or long.');
   if (layout === 'long') {
-    if (args.design !== 'independent') throw new Error('Long layout currently supports two independent groups only.');
+    if (args.design !== 'independent') throw new Error('Long layout supports independent groups only.');
     if (typeof args.group_column !== 'string' || !args.group_column.trim() ||
         typeof args.value_column !== 'string' || !args.value_column.trim() ||
         args.group_column === args.value_column) {
       throw new Error('Long layout requires distinct group_column and value_column headers.');
     }
+    if (args.group_labels !== undefined && (!Array.isArray(args.group_labels) || args.group_labels.length < 3 || args.group_labels.length > 8 || args.group_labels.some((label) => typeof label !== 'string' || !label.trim()) || new Set(args.group_labels.map((label) => label.trim())).size !== args.group_labels.length)) {
+      throw new Error('group_labels must contain 3–8 unique, non-empty exact labels for a multi-group analysis.');
+    }
+    if (args.group_labels && (!args.group_labels.map((label) => label.trim()).includes(args.before_column) || !args.group_labels.map((label) => label.trim()).includes(args.after_column))) {
+      throw new Error('For multi-group analysis, group_labels must include before_column (reference) and after_column (primary comparison).');
+    }
+  } else if (args.group_labels !== undefined) {
+    throw new Error('group_labels is only supported for long-layout independent groups.');
   }
   if (typeof args.pairing_key !== 'string') throw new Error('pairing_key must be a string; use an empty string when no ID column is used.');
   if (typeof args.row_order_confirmed !== 'boolean') throw new Error('row_order_confirmed must be true or false.');
@@ -162,18 +170,24 @@ export async function profileData(args, { workspaceRoot } = {}) {
   const columns = headers.map((name, index) => summarizeColumn(name, index, dataRows));
   let beforeColumn = columns[beforeIndex] ?? null;
   let afterColumn = columns[afterIndex] ?? null;
+  let groupSummaries = [];
   if (layout === 'long' && groupIndex >= 0 && valueIndex >= 0) {
-    const groupRows = [[], []];
+    const labels = (args.group_labels ?? [args.before_column, args.after_column]).map((label) => label.trim());
+    const groupRows = new Map(labels.map((label) => [label, []]));
     const unexpectedGroups = [];
     dataRows.forEach((row, index) => {
       const group = String(row[groupIndex] ?? '').trim();
-      if (group === args.before_column) groupRows[0].push(row);
-      else if (group === args.after_column) groupRows[1].push(row);
+      if (groupRows.has(group)) groupRows.get(group).push(row);
       else unexpectedGroups.push(index + 1);
     });
-    if (unexpectedGroups.length) issues.push(`Long-layout group values must be exactly "${args.before_column}" or "${args.after_column}"; first unexpected data row(s): ${unexpectedGroups.slice(0, 10).join(', ')}.`);
-    beforeColumn = summarizeColumn(args.before_column, valueIndex, groupRows[0]);
-    afterColumn = summarizeColumn(args.after_column, valueIndex, groupRows[1]);
+    if (unexpectedGroups.length) issues.push(`Long-layout group values must match the selected group_labels exactly${args.group_labels ? '' : ` (found more than the two selected labels; provide group_labels for 3+ groups)`}; first unexpected data row(s): ${unexpectedGroups.slice(0, 10).join(', ')}.`);
+    const summaries = new Map(labels.map((label) => [label, summarizeColumn(label, valueIndex, groupRows.get(label))]));
+    beforeColumn = summaries.get(args.before_column) ?? null;
+    afterColumn = summaries.get(args.after_column) ?? null;
+    groupSummaries = labels.map((label) => {
+      const summary = summaries.get(label);
+      return { label, numeric_count: summary.numeric_count, missing_count: summary.missing_count, non_numeric_count: summary.non_numeric_count };
+    });
   }
   const beforeMissing = beforeColumn?.missing_count ?? 0;
   const afterMissing = afterColumn?.missing_count ?? 0;
@@ -186,8 +200,8 @@ export async function profileData(args, { workspaceRoot } = {}) {
   if (afterNonNumeric > 0 && layout === 'wide') {
     issues.push(`The after column contains ${afterNonNumeric} non-numeric value(s); first affected data row(s): ${firstRowsWith(dataRows, afterIndex, 'nonnumeric').join(', ')}. Correct them before analysis.`);
   }
-  if (layout === 'long' && (beforeNonNumeric > 0 || afterNonNumeric > 0)) {
-    issues.push(`Long-layout value column contains ${beforeNonNumeric + afterNonNumeric} non-numeric measurement(s). Correct the affected rows before analysis.`);
+  if (layout === 'long' && (groupSummaries ?? []).some((group) => group.non_numeric_count > 0)) {
+    issues.push(`Long-layout value column contains ${groupSummaries.reduce((total, group) => total + group.non_numeric_count, 0)} non-numeric measurement(s). Correct the affected rows before analysis.`);
   }
 
   let pairingKeyStats = null;
@@ -224,9 +238,10 @@ export async function profileData(args, { workspaceRoot } = {}) {
   if (args.design === 'paired' && completePairCount !== null && completePairCount < 2) {
     issues.push('At least two complete matched pairs are required.');
   }
-  if (args.design === 'independent' && (availableBeforeCount < 2 || availableAfterCount < 2)) {
-    issues.push('At least two numeric observations in each independent group are required.');
+  if (args.design === 'independent' && (groupSummaries?.length ? groupSummaries.some((group) => group.numeric_count < 2) : (availableBeforeCount < 2 || availableAfterCount < 2))) {
+    issues.push('At least two numeric observations in every independent group are required.');
   }
+  if (layout === 'long' && (groupSummaries ?? []).some((group) => group.missing_count > 0)) warnings.push('Missing measurements were found in one or more groups. The analysis request must record whether incomplete observations may be excluded; the statistical runner blocks exclusion by default.');
 
   const run = await createRunDirectory(file.root);
   const inspectedAt = new Date().toISOString();
@@ -242,6 +257,8 @@ export async function profileData(args, { workspaceRoot } = {}) {
     data_layout: layout,
     group_column: layout === 'long' ? args.group_column : null,
     value_column: layout === 'long' ? args.value_column : null,
+    group_labels: layout === 'long' ? (args.group_labels ?? [args.before_column, args.after_column]).map((label) => label.trim()) : null,
+    group_summaries: layout === 'long' ? (groupSummaries ?? []) : [],
     pairing_basis: pairingBasis,
     pairing_key: keyName || null,
     pairing_key_stats: pairingKeyStats,

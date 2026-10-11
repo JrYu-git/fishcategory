@@ -83,8 +83,22 @@
     "method_id": {
       "enum": [
         "paired_t_test_mean_difference_v1",
-        "welch_t_test_mean_difference_v1"
+        "welch_t_test_mean_difference_v1",
+        "welch_one_way_anova_holm_v1"
       ]
+    },
+    "group_analysis": {
+      "type": ["object", "null"],
+      "required": ["method_id", "omnibus", "groups", "pairwise_comparisons", "primary_contrast", "multiplicity"],
+      "properties": {
+        "method_id": {"const": "welch_one_way_anova_holm_v1"},
+        "omnibus": {"type": "object", "required": ["test", "statistic", "df_numerator", "df_denominator", "p_value"], "properties": {"test": {"const": "welch_one_way_anova"}, "statistic": {"type": "number"}, "df_numerator": {"type": "number", "exclusiveMinimum": 0}, "df_denominator": {"type": "number", "exclusiveMinimum": 0}, "p_value": {"type": "number", "minimum": 0, "maximum": 1}}, "additionalProperties": false},
+        "groups": {"type": "array", "minItems": 3, "maxItems": 8, "items": {"type": "object", "required": ["label", "n", "missing", "mean", "standard_deviation"], "properties": {"label": {"type": "string", "minLength": 1}, "n": {"type": "integer", "minimum": 2}, "missing": {"type": "integer", "minimum": 0}, "mean": {"type": "number"}, "standard_deviation": {"type": "number", "exclusiveMinimum": 0}}, "additionalProperties": false}},
+        "pairwise_comparisons": {"type": "array", "minItems": 3, "maxItems": 28, "items": {"type": "object", "required": ["group_1", "group_2", "mean_difference", "statistic", "degrees_of_freedom", "p_value", "confidence_interval", "p_value_holm"], "properties": {"group_1": {"type": "string"}, "group_2": {"type": "string"}, "mean_difference": {"type": "number"}, "statistic": {"type": "number"}, "degrees_of_freedom": {"type": "number", "exclusiveMinimum": 0}, "p_value": {"type": "number", "minimum": 0, "maximum": 1}, "confidence_interval": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "minItems": 2, "maxItems": 2}, "p_value_holm": {"type": "number", "minimum": 0, "maximum": 1}}, "additionalProperties": false}},
+        "primary_contrast": {"type": "object", "required": ["reference_group", "comparison_group", "mean_difference", "statistic", "degrees_of_freedom", "p_value", "confidence_interval", "p_value_holm"], "properties": {"reference_group": {"type": "string"}, "comparison_group": {"type": "string"}, "mean_difference": {"type": "number"}, "statistic": {"type": "number"}, "degrees_of_freedom": {"type": "number", "exclusiveMinimum": 0}, "p_value": {"type": "number", "minimum": 0, "maximum": 1}, "confidence_interval": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "minItems": 2, "maxItems": 2}, "p_value_holm": {"type": "number", "minimum": 0, "maximum": 1}}, "additionalProperties": false},
+        "multiplicity": {"type": "object", "required": ["p_value_method", "confidence_interval_method", "familywise_alpha"], "properties": {"p_value_method": {"const": "Holm step-down across all pairwise Welch tests"}, "confidence_interval_method": {"const": "Bonferroni simultaneous intervals across all pairwise Welch contrasts"}, "familywise_alpha": {"type": "number", "minimum": 1e-12, "exclusiveMaximum": 1}}, "additionalProperties": false}
+      },
+      "additionalProperties": false
     },
     "design": {
       "enum": [
@@ -102,7 +116,8 @@
     "test": {
       "enum": [
         "paired_t_test",
-        "welch_independent_t_test"
+        "welch_independent_t_test",
+        "welch_one_way_anova_with_holm_pairwise"
       ]
     },
     "alternative": {
@@ -207,7 +222,7 @@
     },
     "alpha": {
       "type": "number",
-      "exclusiveMinimum": 0,
+      "minimum": 1e-12,
       "exclusiveMaximum": 1
     },
     "missing_before": {

@@ -133,6 +133,7 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     (request.data_layout ?? 'wide') !== (profile.data_layout ?? 'wide') ||
     (request.group_column ?? null) !== (profile.group_column ?? null) ||
     (request.value_column ?? null) !== (profile.value_column ?? null) ||
+    JSON.stringify(request.group_labels ?? null) !== JSON.stringify(profile.group_labels ?? null) ||
     request.pairing_basis !== profile.pairing_basis ||
     request.before_column !== profile.before_column ||
     request.after_column !== profile.after_column ||
@@ -184,6 +185,7 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     valueColumn: request.value_column ?? null,
     beforeColumn: request.before_column,
     afterColumn: request.after_column,
+    groupLabels: request.group_labels ?? null,
   });
   if (exclusionLog.row_count !== profile.row_count) throw new Error('The exclusion-log parser disagrees with the saved data profile. Re-profile the CSV before analysis.');
   const executable = pythonExecutable ?? process.env.RESEARCH_EVIDENCE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
@@ -198,6 +200,7 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
   ];
   if (request.data_layout === 'long') {
     parameters.push(`--group-column=${request.group_column}`, `--value-column=${request.value_column}`);
+    if (Array.isArray(request.group_labels) && request.group_labels.length > 2) parameters.push(`--group-labels-json=${JSON.stringify(request.group_labels)}`);
   }
   if (request.pairing_key) parameters.push(`--pairing-key=${request.pairing_key}`);
   if (request.row_order_confirmed) parameters.push('--row-order-confirmed');

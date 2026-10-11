@@ -3,7 +3,7 @@
   "title": "User-confirmed analysis request",
   "type": "object",
   "required": [
-    "run_id", "file_path", "file_sha256", "import_provenance", "before_column", "after_column", "design", "data_layout", "group_column", "value_column", "pairing_key", "pairing_basis",
+    "run_id", "file_path", "file_sha256", "import_provenance", "before_column", "after_column", "design", "data_layout", "group_column", "value_column", "group_labels", "pairing_key", "pairing_basis",
     "row_order_confirmed", "outcome_name", "outcome_unit", "outcome_range", "meaningful_improvement_threshold", "improvement_direction",
     "threshold_predeclared", "allow_incomplete_cases", "missing_sensitivity_policy", "alpha", "study_suitability", "archive_input_snapshot", "warnings", "saved_at"
   ],
@@ -18,6 +18,7 @@
     "data_layout": {"enum": ["wide", "long"]},
     "group_column": {"type": ["string", "null"]},
     "value_column": {"type": ["string", "null"]},
+    "group_labels": {"type": ["array", "null"], "items": {"type": "string", "minLength": 1}, "minItems": 2, "maxItems": 8, "uniqueItems": true},
     "pairing_key": {"type": ["string", "null"]},
     "pairing_basis": {"enum": ["id_column", "user_confirmed_row_order", "not_applicable"]},
     "row_order_confirmed": {"type": "boolean"},
@@ -36,7 +37,7 @@
     "threshold_predeclared": {"type": "boolean"},
     "allow_incomplete_cases": {"type": "boolean"},
     "missing_sensitivity_policy": {"enum": ["none", "scale_bounds"]},
-    "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+    "alpha": {"type": "number", "minimum": 1e-12, "exclusiveMaximum": 1},
     "study_suitability": {
       "type": "object",
       "required": ["outcome_type", "experimental_unit", "independent_units_confirmed", "no_unmodeled_clustering_confirmed", "no_additional_repeated_measures_confirmed"],

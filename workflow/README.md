@@ -61,4 +61,4 @@ work/run-<id>/
 
 独立样本当前按两列宽格式读取，例如 control 与 training。两列必须代表不同且互不重叠的实验单位；每行只用于表格排列，行序不建立匹配。调用画像时使用 design=independent、before_column=control、after_column=training、pairing_key 为空、row_order_confirmed=false。输出中的均值差定义为 training 减 control。
 
-两组样本数相等时，每行都填入两组的一名受试者。样本数不相等时，较短列会出现空白；系统把这些空白记录为缺失值，并在明确授权完整案例排除前阻止统计。不能为凑齐行数复制观测值。三组及以上比较、长格式 group/value 数据和组内重复测量当前不支持。
+宽表适用于恰好两组。长表 group/value 也可用于 3–8 个独立组的连续结局；必须在 `profile_data` 中列出 CSV 中全部精确组标签，并把 `before_column` 设为科学问题的参考组、`after_column` 设为主比较组。多组分析会报告 Welch 总体检验、所有两两 Welch 检验、Holm 校正 p 值和 Bonferroni 同时区间。不能通过复制观测值凑行数；多组缺失量程界限分析、组内重复测量和集群数据当前不支持。

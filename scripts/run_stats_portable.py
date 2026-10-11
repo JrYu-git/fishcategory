@@ -13,9 +13,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from statistics_support import build_chart_data, build_sensitivity_analyses, build_distribution_diagnostics, build_standardized_effect_interval, build_missing_sensitivity
 
-VERSION = "0.3.0-portable"
+VERSION = "0.4.0-portable"
 MAX_CSV_ROWS = 250_000
 MAX_CSV_FIELD_CHARS = 25 * 1024 * 1024
+MIN_SUPPORTED_ALPHA = 1e-12
 MISSING_TOKENS = {"", "na", "n/a", "n.a.", "null", "none", "nan", "missing", "unknown", "."}
 BETA_EPSILON = 3.0e-14
 BETA_MAX_ITERATIONS = 300
@@ -133,6 +134,71 @@ def sample_variance(values):
     return math.fsum((value - center) ** 2 for value in values) / (len(values) - 1)
 
 
+def holm_adjust(p_values):
+    order = sorted(range(len(p_values)), key=lambda index: p_values[index])
+    adjusted = [1.0] * len(p_values)
+    running = 0.0
+    for rank, index in enumerate(order):
+        running = max(running, (len(p_values) - rank) * p_values[index])
+        adjusted[index] = min(1.0, running)
+    return adjusted
+
+
+def welch_pair(left, right, alpha):
+    n_left, n_right = len(left), len(right)
+    mean_difference = mean(right) - mean(left)
+    var_left, var_right = sample_variance(left), sample_variance(right)
+    if var_left <= 0.0 or var_right <= 0.0:
+        raise ValueError("Welch multi-group analysis requires non-zero within-group variance in every group; inspect the data or use a design-appropriate method.")
+    left_component, right_component = var_left / n_left, var_right / n_right
+    variance = left_component + right_component
+    se = math.sqrt(variance)
+    df = variance ** 2 / (left_component ** 2 / (n_left - 1) + right_component ** 2 / (n_right - 1))
+    statistic = mean_difference / se
+    p_value = student_t_two_sided_p(statistic, df)
+    critical = student_t_ppf(1.0 - alpha / 2.0, df)
+    return {"mean_difference": mean_difference, "statistic": statistic, "degrees_of_freedom": df, "p_value": p_value, "confidence_interval": [mean_difference - critical * se, mean_difference + critical * se]}
+
+
+def welch_group_analysis(group_values, missing_counts, labels, reference, comparison, alpha):
+    summaries = [{"label": label, "n": len(group_values[label]), "missing": missing_counts[label], "mean": mean(group_values[label]), "standard_deviation": math.sqrt(sample_variance(group_values[label]))} for label in labels]
+    variances = [sample_variance(group_values[label]) for label in labels]
+    if any(variance <= 0.0 for variance in variances):
+        raise ValueError("Welch multi-group analysis requires non-zero within-group variance in every group; inspect the data or use a design-appropriate method.")
+    weights = [len(group_values[label]) / variance for label, variance in zip(labels, variances)]
+    total_weight = math.fsum(weights)
+    weighted_mean = math.fsum(weight * mean(group_values[label]) for weight, label in zip(weights, labels)) / total_weight
+    k = len(labels)
+    correction = math.fsum((1.0 - weight / total_weight) ** 2 / (len(group_values[label]) - 1) for weight, label in zip(weights, labels))
+    numerator = math.fsum(weight * (mean(group_values[label]) - weighted_mean) ** 2 for weight, label in zip(weights, labels)) / (k - 1)
+    f_statistic = numerator / (1.0 + (2.0 * (k - 2) / (k * k - 1)) * correction)
+    df_denominator = (k * k - 1) / (3.0 * correction)
+    f_x = df_denominator / (df_denominator + (k - 1) * f_statistic)
+    omnibus_p = regularized_beta(f_x, df_denominator / 2.0, (k - 1) / 2.0)
+    family_size = k * (k - 1) // 2
+    pairs = []
+    for index, left_label in enumerate(labels):
+        for right_label in labels[index + 1:]:
+            pairs.append({"group_1": left_label, "group_2": right_label, **welch_pair(group_values[left_label], group_values[right_label], alpha / family_size), "p_value_holm": None})
+    adjusted = holm_adjust([item["p_value"] for item in pairs])
+    for item, p_adjusted in zip(pairs, adjusted):
+        item["p_value_holm"] = p_adjusted
+    primary = welch_pair(group_values[reference], group_values[comparison], alpha / family_size)
+    primary_index = next(i for i, item in enumerate(pairs) if {item["group_1"], item["group_2"]} == {reference, comparison})
+    if pairs[primary_index]["group_1"] != reference:
+        primary["mean_difference"] *= -1
+        primary["statistic"] *= -1
+        primary["confidence_interval"] = [-primary["confidence_interval"][1], -primary["confidence_interval"][0]]
+    return {
+        "method_id": "welch_one_way_anova_holm_v1",
+        "omnibus": {"test": "welch_one_way_anova", "statistic": f_statistic, "df_numerator": k - 1, "df_denominator": df_denominator, "p_value": omnibus_p},
+        "groups": summaries,
+        "pairwise_comparisons": pairs,
+        "primary_contrast": {"reference_group": reference, "comparison_group": comparison, **primary, "p_value_holm": adjusted[primary_index]},
+        "multiplicity": {"p_value_method": "Holm step-down across all pairwise Welch tests", "confidence_interval_method": "Bonferroni simultaneous intervals across all pairwise Welch contrasts", "familywise_alpha": alpha},
+    }
+
+
 def read_frame(source):
     if source == "-":
         text = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8-sig", newline="")
@@ -235,31 +301,44 @@ def run(args):
     elif args.pairing_key or args.row_order_confirmed:
         raise ValueError("Independent analysis must not specify paired-data mapping options.")
 
+    group_analysis = None
+    group_value_sets = None
+    group_missing_counts = None
+    group_labels = json.loads(args.group_labels_json) if args.group_labels_json else None
+    if group_labels is not None:
+        if args.data_layout != "long" or args.design != "independent" or not isinstance(group_labels, list) or not 3 <= len(group_labels) <= 8 or any(not isinstance(label, str) or not label.strip() for label in group_labels) or len(set(group_labels)) != len(group_labels) or args.before not in group_labels or args.after not in group_labels:
+            raise ValueError("Multi-group analysis requires 3–8 unique exact labels, long independent layout, and reference/comparison labels included in group_labels.")
+        if args.missing_sensitivity_policy == "scale_bounds":
+            raise ValueError("Outcome-range missing-data sensitivity is not implemented for multi-group analyses; use the prespecified complete-case policy without that sensitivity or wait for a supported multi-group method.")
     if args.data_layout == "long":
         if args.design != "independent" or args.group_column not in headers or args.value_column not in headers or args.group_column == args.value_column:
             raise ValueError("Long layout requires independent design and distinct group/value CSV columns.")
         group_index, value_index = headers.index(args.group_column), headers.index(args.value_column)
-        before_rows, after_rows = [], []
+        selected_labels = group_labels if group_labels is not None else [args.before, args.after]
+        group_rows = {label: [] for label in selected_labels}
         for row in rows:
             label = str(row[group_index]).strip()
-            if label == args.before:
-                before_rows.append(row)
-            elif label == args.after:
-                after_rows.append(row)
-            else:
-                raise ValueError("Long-layout group values must match exactly the two selected group labels.")
-        before_values, missing_before_mask = parse_numeric_column(before_rows, value_index, args.value_column)
-        after_values, missing_after_mask = parse_numeric_column(after_rows, value_index, args.value_column)
+            if label not in group_rows:
+                raise ValueError("Long-layout group values must match exactly the selected group_labels.")
+            group_rows[label].append(row)
+        if group_labels is not None:
+            group_value_sets, group_missing_counts = {}, {}
+            for label in group_labels:
+                values, missing = parse_numeric_column(group_rows[label], value_index, args.value_column)
+                group_value_sets[label] = [value for value in values if value is not None]
+                group_missing_counts[label] = sum(missing)
+        before_values, missing_before_mask = parse_numeric_column(group_rows[args.before], value_index, args.value_column)
+        after_values, missing_after_mask = parse_numeric_column(group_rows[args.after], value_index, args.value_column)
     else:
         before_index, after_index = headers.index(args.before), headers.index(args.after)
         before_values, missing_before_mask = parse_numeric_column(rows, before_index, args.before)
         after_values, missing_after_mask = parse_numeric_column(rows, after_index, args.after)
     missing_before, missing_after = sum(missing_before_mask), sum(missing_after_mask)
     missing_sensitivity = None
-    if args.missing_sensitivity_policy == "scale_bounds":
+    if args.missing_sensitivity_policy == "scale_bounds" and group_value_sets is None:
         missing_sensitivity = build_missing_sensitivity(args.design, before_values, after_values, args.outcome_min, args.outcome_max)
     if args.outcome_min is not None:
-        observed = [value for value in before_values + after_values if value is not None]
+        observed = [value for group in group_value_sets.values() for value in group] if group_value_sets is not None else [value for value in before_values + after_values if value is not None]
         outside = sum(value < args.outcome_min or value > args.outcome_max for value in observed)
         if outside:
             raise ValueError(f"{outside} observed measurement(s) fall outside the user-confirmed outcome range [{args.outcome_min}, {args.outcome_max}]. Correct the CSV or confirm the true scale before analysis.")
@@ -302,6 +381,14 @@ def run(args):
         dropped_before = dropped_after = dropped_pairs
         mean_before, mean_after = mean(before), mean(after)
     else:
+        if group_value_sets is not None:
+            total_missing = sum(group_missing_counts.values())
+            if total_missing and not args.allow_incomplete_cases:
+                raise ValueError(f"Missing measurements were found in {total_missing} row(s) across the selected groups. Obtain explicit approval to exclude incomplete observations or correct the data.")
+            for label, values in group_value_sets.items():
+                if len(values) < 2:
+                    raise ValueError(f'Group "{label}" has fewer than two numeric observations.')
+            group_analysis = welch_group_analysis(group_value_sets, group_missing_counts, group_labels, args.before, args.after, args.alpha)
         if (missing_before or missing_after) and not args.allow_incomplete_cases:
             raise ValueError(
                 f"Missing measurements were found ({missing_before} before value(s), {missing_after} after value(s)). "
@@ -336,11 +423,27 @@ def run(args):
             ci_lower, ci_upper = mean_difference - critical * se, mean_difference + critical * se
             constant_difference = False
         dropped_before, dropped_after, dropped_pairs = missing_before, missing_after, None
+        if group_analysis is not None:
+            primary = group_analysis["primary_contrast"]
+            mean_difference = primary["mean_difference"]
+            statistic = primary["statistic"]
+            degrees_of_freedom = primary["degrees_of_freedom"]
+            p_value = primary["p_value_holm"]
+            ci_lower, ci_upper = primary["confidence_interval"]
+            method_id = "welch_one_way_anova_holm_v1"
+            test_name = "welch_one_way_anova_with_holm_pairwise"
+            missing_sensitivity = None
 
     sensitivity_analyses = build_sensitivity_analyses(args.design, before, after)
+    if group_analysis is not None:
+        sensitivity_analyses = []
     chart_data = build_chart_data(args.design, before, after)
     distribution_diagnostics = build_distribution_diagnostics(args.design, before, after)
     standardized_effect = build_standardized_effect_interval(args.design, effect_size, n_before, n_after, args.alpha)
+    if group_analysis is not None:
+        effect_name = "glass_delta_reference_group_sd"
+        effect_size = mean_difference / math.sqrt(sample_variance(group_value_sets[args.before]))
+        standardized_effect = None
     notes = [
         "Hedges g and its normal-approximation interval are supplementary standardized summaries; the interval is approximate and does not determine the raw-unit practical-threshold verdict.",
         "IQR-fence counts and moment skewness are descriptive diagnostics; no observations were automatically removed or methods switched on that basis.",
@@ -348,9 +451,20 @@ def run(args):
         "The confidence interval assumes the selected t-test model is appropriate for the design and data.",
         "Student t probabilities and quantiles were computed with the Python standard library beta-function implementation.",
     ]
+    if group_analysis is not None:
+        notes = [
+            "Welch one-way ANOVA tests the omnibus null that all group means are equal while allowing unequal variances.",
+            "All pairwise contrasts use Welch tests; p-values are Holm step-down adjusted and intervals are Bonferroni simultaneous intervals across the full pairwise family.",
+            "No two-group rank-test sensitivity p-value is reported for this multi-group analysis.",
+            "The root mean difference, confidence interval, and p-value refer to the prespecified comparison group minus the reference group; the p-value is Holm adjusted and the interval is simultaneous.",
+            "Glass delta is a descriptive standardization using the reference-group standard deviation; no standardized-effect confidence interval is reported for this multi-group method.",
+            "The outcome-range missing-data sensitivity analysis is not implemented for multi-group analyses; no observations are excluded unless allow_incomplete_cases was explicitly enabled.",
+        ]
     if constant_difference:
         notes.append("Observed differences had zero variance; the interval is degenerate and the standardized effect size is undefined.")
-    if dropped_before or dropped_after:
+    if group_analysis is not None and sum(group["missing"] for group in group_analysis["groups"]) > 0:
+        notes.append(f"{sum(group['missing'] for group in group_analysis['groups'])} incomplete group observation(s) were excluded only because allow_incomplete_cases was explicitly enabled.")
+    elif dropped_before or dropped_after:
         notes.append("Incomplete observations were excluded only because allow_incomplete_cases was explicitly enabled.")
 
     output = {
@@ -393,6 +507,8 @@ def run(args):
         "standardized_effect": standardized_effect,
         "missing_sensitivity": missing_sensitivity,
     }
+    if group_analysis is not None:
+        output["group_analysis"] = group_analysis
     print(json.dumps(output, ensure_ascii=False, allow_nan=False))
     return 0
 
@@ -406,6 +522,7 @@ def main():
     parser.add_argument("--data-layout", choices=["wide", "long"], default="wide")
     parser.add_argument("--group-column", default="")
     parser.add_argument("--value-column", default="")
+    parser.add_argument("--group-labels-json", default="")
     parser.add_argument("--pairing-key", default="")
     parser.add_argument("--row-order-confirmed", action="store_true")
     parser.add_argument("--allow-incomplete-cases", action="store_true")
@@ -414,8 +531,8 @@ def main():
     parser.add_argument("--outcome-max", type=float)
     parser.add_argument("--missing-sensitivity-policy", choices=["none", "scale_bounds"], default="none")
     args = parser.parse_args()
-    if not 0.0 < args.alpha < 1.0:
-        return emit_error("alpha must be greater than 0 and less than 1.")
+    if not MIN_SUPPORTED_ALPHA <= args.alpha < 1.0:
+        return emit_error("alpha must be between 1e-12 (inclusive) and 1 (exclusive) for stable confidence-interval quantiles.")
     if (args.outcome_min is None) != (args.outcome_max is None) or (args.outcome_min is not None and (not math.isfinite(args.outcome_min) or not math.isfinite(args.outcome_max) or args.outcome_min >= args.outcome_max)):
         return emit_error("Provide both finite outcome bounds with minimum less than maximum.")
     if args.missing_sensitivity_policy == "scale_bounds" and args.outcome_min is None:

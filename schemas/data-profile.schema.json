@@ -4,7 +4,7 @@
   "type": "object",
   "required": [
     "run_id", "file_name", "file_size_bytes", "file_sha256", "import_provenance", "row_count", "columns",
-    "design", "data_layout", "group_column", "value_column", "pairing_basis", "pairing_key", "pairing_key_stats", "row_order_confirmed",
+    "design", "data_layout", "group_column", "value_column", "group_labels", "group_summaries", "pairing_basis", "pairing_key", "pairing_key_stats", "row_order_confirmed",
     "before_column", "after_column", "before_numeric_count", "after_numeric_count",
     "before_missing_count", "after_missing_count", "before_non_numeric_count", "after_non_numeric_count",
     "complete_pair_count", "dropped_incomplete_pairs", "available_before_count", "available_after_count",
@@ -37,6 +37,8 @@
     "data_layout": {"enum": ["wide", "long"]},
     "group_column": {"type": ["string", "null"]},
     "value_column": {"type": ["string", "null"]},
+    "group_labels": {"type": ["array", "null"], "items": {"type": "string", "minLength": 1}, "minItems": 2, "maxItems": 8, "uniqueItems": true},
+    "group_summaries": {"type": "array", "items": {"type": "object", "required": ["label", "numeric_count", "missing_count", "non_numeric_count"], "properties": {"label": {"type": "string"}, "numeric_count": {"type": "integer", "minimum": 0}, "missing_count": {"type": "integer", "minimum": 0}, "non_numeric_count": {"type": "integer", "minimum": 0}}, "additionalProperties": false}},
     "pairing_basis": {"enum": ["id_column", "user_confirmed_row_order", "not_applicable"]},
     "pairing_key": {"type": ["string", "null"]},
     "pairing_key_stats": {

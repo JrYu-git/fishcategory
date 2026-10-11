@@ -5,7 +5,7 @@ import { readJsonArtifact, sha256, writeJsonArtifact } from './workspace.mjs';
 
 const LOG_FILE = 'exclusion-log.json';
 
-export function buildExclusionLog(csvText, { runId, fileSha256, design, beforeColumn, afterColumn, dataLayout = 'wide', groupColumn = null, valueColumn = null } = {}) {
+export function buildExclusionLog(csvText, { runId, fileSha256, design, beforeColumn, afterColumn, groupLabels = null, dataLayout = 'wide', groupColumn = null, valueColumn = null } = {}) {
   const rows = parseCsv(csvText);
   if (rows.length < 1) throw new Error('CSV has no header row.');
   const headers = rows[0].map((name) => String(name).trim());
@@ -22,7 +22,7 @@ export function buildExclusionLog(csvText, { runId, fileSha256, design, beforeCo
     const missingColumns = [];
     if (dataLayout === 'long') {
       const group = String(row[groupIndex]).trim();
-      if (![beforeColumn, afterColumn].includes(group)) throw new Error(`Unexpected group label in CSV data record ${index}.`);
+      if (!(groupLabels ?? [beforeColumn, afterColumn]).includes(group)) throw new Error(`Unexpected group label in CSV data record ${index}.`);
       if (isMissingValue(row[valueIndex])) missingColumns.push(group);
     } else {
       if (isMissingValue(row[beforeIndex])) missingColumns.push(beforeColumn);
@@ -46,6 +46,7 @@ export function buildExclusionLog(csvText, { runId, fileSha256, design, beforeCo
     value_column: valueColumn,
     before_column: beforeColumn,
     after_column: afterColumn,
+    group_labels: groupLabels,
     row_count: rows.length - 1,
     excluded_record_count: records.length,
     records,
@@ -89,6 +90,7 @@ export async function readVerifiedExclusionLog(runDirectory, analysis) {
     (log.data_layout ?? 'wide') !== (analysis.analysis_request?.data_layout ?? 'wide') ||
     (log.group_column ?? null) !== (analysis.analysis_request?.group_column ?? null) ||
     (log.value_column ?? null) !== (analysis.analysis_request?.value_column ?? null) ||
+    JSON.stringify(log.group_labels ?? null) !== JSON.stringify(analysis.analysis_request?.group_labels ?? null) ||
     log.before_column !== analysis.before_column ||
     log.after_column !== analysis.after_column ||
     log.row_count !== analysis.n_rows ||
@@ -109,7 +111,8 @@ export async function readVerifiedExclusionLog(runDirectory, analysis) {
     if (!Array.isArray(record.missing_columns) || record.missing_columns.length < 1 || record.missing_columns.length > 2 || new Set(record.missing_columns).size !== record.missing_columns.length) {
       throw new Error('The exclusion log contains an invalid missing-column list.');
     }
-    if (record.missing_columns.some((name) => ![analysis.before_column, analysis.after_column].includes(name))) {
+    const allowedMissingLabels = analysis.analysis_request?.group_labels ?? [analysis.before_column, analysis.after_column];
+    if (record.missing_columns.some((name) => !allowedMissingLabels.includes(name))) {
       throw new Error('The exclusion log names an unexpected measurement column.');
     }
     const expectedReason = analysis.design === 'paired' ? 'incomplete_pair' : 'missing_measurement';
