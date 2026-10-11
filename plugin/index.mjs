@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { profileData } from './tools/profile_data.mjs';
 import { listRecentRuns } from './tools/list_recent_runs.mjs';
 import { saveAnalysisRequest } from './tools/save_analysis_request.mjs';
@@ -462,6 +463,20 @@ const SERVICE_SCHEMA = {
 
 const UPLOAD_SERVICE = 'evidence.uploadcsv';
 const HISTORY_SERVICE = 'evidence.recentRuns';
+const DASHBOARD_SERVICE = 'evidence.dashboard';
+const DASHBOARD_SERVICE_SCHEMA = {
+  inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+  outputSchema: {
+    type: 'object',
+    properties: {
+      available: { type: 'boolean' },
+      url: { type: 'string', maxLength: 64 },
+      message: { type: 'string', maxLength: 160 },
+    },
+    required: ['available', 'url', 'message'],
+    additionalProperties: false,
+  },
+};
 const HISTORY_SERVICE_SCHEMA = {
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
   outputSchema: {
@@ -633,6 +648,48 @@ export const researchEvidenceAgent = {
       maxResultBytes: 8192,
       async handler(input, serviceContext) {
         return uploadWorkspaceCsv(input, serviceContext.cwd);
+      },
+    });
+
+    ctx.services.register({
+      name: DASHBOARD_SERVICE,
+      kind: 'query',
+      inputSchema: DASHBOARD_SERVICE_SCHEMA.inputSchema,
+      outputSchema: DASHBOARD_SERVICE_SCHEMA.outputSchema,
+      timeoutMs: 3000,
+      maxResultBytes: 1024,
+      async handler(_input, serviceContext) {
+        const configuredHome = process.env.AGH_HOME;
+        const home = typeof configuredHome === 'string' && path.isAbsolute(configuredHome)
+          ? path.resolve(configuredHome)
+          : typeof serviceContext?.cwd === 'string' && path.isAbsolute(serviceContext.cwd)
+            ? path.resolve(serviceContext.cwd, '..', '..', 'home')
+            : '';
+        if (!home) return { available: false, url: '', message: '本地工作台未启动。请从便携包运行 start.bat。' };
+        let state;
+        try {
+          state = JSON.parse(readFileSync(path.join(home, 'data', 'research-evidence-dashboard.json'), 'utf8'));
+        } catch {
+          return { available: false, url: '', message: '本地工作台未启动。请从便携包运行 start.bat。' };
+        }
+        if (!Number.isInteger(state?.port) || state.port < 1024 || state.port > 65535 || !Number.isInteger(state?.pid) || state.pid < 1) {
+          return { available: false, url: '', message: '本地工作台状态无效。请重新启动便携包。' };
+        }
+        const url = `http://127.0.0.1:${state.port}/`;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 1200);
+        try {
+          const response = await fetch(`${url}health`, { signal: controller.signal, cache: 'no-store' });
+          const health = await response.json();
+          if (!response.ok || health?.name !== 'research-evidence-dashboard' || health?.pid !== state.pid) {
+            return { available: false, url: '', message: '本地工作台没有响应。请重新启动便携包。' };
+          }
+          return { available: true, url, message: '裁决结果会在独立网页中自动刷新。' };
+        } catch {
+          return { available: false, url: '', message: '本地工作台没有响应。请重新启动便携包。' };
+        } finally {
+          clearTimeout(timeout);
+        }
       },
     });
   },

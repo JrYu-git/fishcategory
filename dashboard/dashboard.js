@@ -1,0 +1,560 @@
+const $ = (selector) => document.querySelector(selector);
+const byId = (id) => document.getElementById(id);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const stateLabels = {
+  not_found: '未找到', incomplete: '记录不完整', profiled: '待确认计划', planned: '待运行统计',
+  analyzed: '待保存裁决', complete: '裁决已保存', invalid_artifact: '记录异常',
+};
+const designLabels = {
+  paired: '配对前后测', independent: '两组独立样本', controlled_prepost: '对照组前后测',
+};
+const verdictLabels = {
+  meaningful_improvement_supported: '支持有实际意义的改善',
+  no_meaningful_improvement_detected: '未检测到有实际意义的改善',
+  not_enough_evidence: '证据不足以裁决',
+};
+const colors = { before: '#8ab4ff', after: '#62e4c4', difference: '#ffbd74' };
+
+let selectedRunId = '';
+let selectedSnapshot = null;
+let runSummaries = [];
+let nextOffset = 0;
+let hasMore = false;
+let snapshotController = null;
+let activeChart = 'estimate';
+let listBusy = false;
+
+function element(tag, className = '', text = '') {
+  const item = document.createElement(tag);
+  if (className) item.className = className;
+  if (text !== undefined && text !== null) item.textContent = String(text);
+  return item;
+}
+
+function svgElement(tag, attributes = {}, text = '') {
+  const item = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attributes)) item.setAttribute(key, String(value));
+  if (text !== '') item.textContent = String(text);
+  return item;
+}
+
+function finite(value) { return typeof value === 'number' && Number.isFinite(value); }
+function fmt(value, digits = 3) { return finite(value) ? value.toLocaleString('zh-CN', { maximumFractionDigits: digits }) : '未提供'; }
+function pFmt(value) {
+  if (!finite(value)) return '未提供';
+  if (value < 0.001) return '< 0.001';
+  return value.toLocaleString('zh-CN', { maximumSignificantDigits: 3 });
+}
+function unit(request) { return request?.outcome_unit ? ` ${request.outcome_unit}` : ''; }
+function safeDate(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+}
+function appendParagraph(parent, text, className = '') {
+  if (!text) return;
+  parent.append(element('p', className, text));
+}
+function appendList(parent, title, items, className = '') {
+  if (!Array.isArray(items) || !items.length) return;
+  const block = element('div', className);
+  block.append(element('h3', '', title));
+  const list = element('ul');
+  for (const value of items) list.append(element('li', '', value));
+  block.append(list);
+  parent.append(block);
+}
+
+async function getJson(url, signal) {
+  const response = await fetch(url, { cache: 'no-store', credentials: 'same-origin', signal });
+  let value;
+  try { value = await response.json(); } catch { value = null; }
+  if (!response.ok) throw new Error(value?.error || `请求失败（${response.status}）`);
+  return value;
+}
+
+function runStateLabel(state) { return stateLabels[state] || state || '未知状态'; }
+function renderRunList() {
+  const list = byId('run-list');
+  list.replaceChildren();
+  for (const run of runSummaries) {
+    const button = element('button', `run-item${run.run_id === selectedRunId ? ' is-selected' : ''}`);
+    button.type = 'button';
+    button.dataset.runId = run.run_id;
+    button.setAttribute('aria-current', run.run_id === selectedRunId ? 'page' : 'false');
+    button.append(element('span', 'run-item-state', runStateLabel(run.state)));
+    button.append(element('strong', 'run-item-name', run.file_name || '未命名数据文件'));
+    const meta = [];
+    if (run.design) meta.push(designLabels[run.design] || run.design);
+    if (run.updated_at) meta.push(safeDate(run.updated_at));
+    button.append(element('span', 'run-item-meta', meta.join(' · ') || run.run_id));
+    button.addEventListener('click', () => selectRun(run.run_id));
+    list.append(button);
+  }
+  byId('load-more').hidden = !hasMore;
+  if (runSummaries.length) {
+    byId('run-list-status').textContent = `已载入 ${runSummaries.length} 条运行记录`;
+  }
+}
+
+async function loadRuns({ append = false } = {}) {
+  if (listBusy) return;
+  listBusy = true;
+  const status = byId('run-list-status');
+  if (!append && !runSummaries.length) status.textContent = '正在读取运行记录…';
+  byId('load-more').disabled = true;
+  try {
+    const offset = append ? nextOffset : 0;
+    const result = await getJson(`/api/runs?limit=50&offset=${offset}`);
+    const fresh = Array.isArray(result?.runs) ? result.runs : [];
+    runSummaries = append ? [...runSummaries, ...fresh] : fresh;
+    nextOffset = Number.isInteger(result?.next_offset) ? result.next_offset : runSummaries.length;
+    hasMore = Boolean(result?.has_more) && Number.isInteger(result?.next_offset) && result.next_offset <= 10_000;
+    renderRunList();
+    if (!runSummaries.length) status.textContent = '还没有保存的分析运行';
+    if (!selectedRunId && runSummaries.length) {
+      const requested = new URLSearchParams(location.search).get('run_id');
+      const initial = RUN_ID.test(requested || '') ? requested : runSummaries[0].run_id;
+      await selectRun(initial, { updateUrl: false });
+    }
+    if (selectedRunId && !runSummaries.some((run) => run.run_id === selectedRunId)) {
+      const current = selectedSnapshot?.run_id === selectedRunId ? selectedSnapshot : null;
+      runSummaries.unshift({ run_id: selectedRunId, state: current?.state || 'not_found', file_name: current?.analysis?.file_name || current?.run_id || '当前运行记录' });
+      renderRunList();
+    }
+  } catch (error) {
+    status.textContent = `读取运行记录失败：${String(error?.message || '未知错误').slice(0, 180)}`;
+  } finally {
+    listBusy = false;
+    byId('load-more').disabled = false;
+  }
+}
+
+function updateUrl(runId) {
+  const url = new URL(location.href);
+  url.searchParams.set('run_id', runId);
+  history.replaceState(null, '', url);
+}
+
+async function selectRun(runId, { updateUrl: shouldUpdateUrl = true } = {}) {
+  if (!RUN_ID.test(runId)) return;
+  const changedRun = selectedRunId !== runId;
+  selectedRunId = runId;
+  if (changedRun) selectedSnapshot = null;
+  if (shouldUpdateUrl) updateUrl(runId);
+  renderRunList();
+  byId('empty-state').hidden = true;
+  byId('result-view').hidden = false;
+  byId('run-title').textContent = '正在读取裁决记录…';
+  byId('run-subtitle').textContent = runId;
+  byId('state-chip').textContent = '读取中';
+  if (snapshotController) snapshotController.abort();
+  snapshotController = new AbortController();
+  try {
+    const snapshot = await getJson(`/api/runs/${runId}`, snapshotController.signal);
+    if (selectedRunId !== runId) return;
+    selectedSnapshot = snapshot;
+    renderSnapshot(snapshot);
+  } catch (error) {
+    if (error?.name === 'AbortError') return;
+    if (selectedRunId !== runId) return;
+    byId('live-state').classList.add('has-error');
+    byId('run-title').textContent = '暂时无法读取这条运行记录';
+    byId('run-subtitle').textContent = String(error?.message || '请稍后刷新。').slice(0, 200);
+    byId('state-chip').textContent = '读取失败';
+  }
+}
+
+function renderSnapshot(snapshot) {
+  const profile = snapshot?.profile;
+  const request = snapshot?.request;
+  const analysis = snapshot?.analysis;
+  const verdict = snapshot?.verdict;
+  const run = runSummaries.find((item) => item.run_id === snapshot?.run_id);
+  const fileName = run?.file_name || analysis?.file_name || '已保存的分析运行';
+  byId('state-chip').textContent = runStateLabel(snapshot?.state);
+  byId('run-title').textContent = fileName;
+  const meta = [designLabels[profile?.design || analysis?.design] || profile?.design || analysis?.design || '设计待确认'];
+  if (analysis?.method_id) meta.push(`方法：${analysis.method_id}`);
+  byId('run-subtitle').textContent = meta.join(' · ');
+  byId('run-updated').textContent = run?.updated_at ? `最近更新 ${safeDate(run.updated_at)}` : '';
+  byId('live-state').classList.remove('has-error');
+  byId('copy-run-id').dataset.runId = snapshot?.run_id || '';
+  byId('export-report').disabled = !analysis;
+  renderProgress(snapshot);
+  renderSummary(profile, request, analysis, verdict);
+  renderProfile(profile, request, analysis);
+  renderDecision(snapshot, request, analysis, verdict);
+  renderAnalysis(analysis, request);
+  renderChart(analysis, request);
+  byId('refresh-time').textContent = `上次刷新 ${new Date().toLocaleTimeString('zh-CN')}`;
+}
+
+function renderProgress(snapshot) {
+  const card = byId('progress-card');
+  const state = snapshot?.state;
+  if (state === 'complete') { card.hidden = true; card.replaceChildren(); return; }
+  card.hidden = false;
+  card.replaceChildren();
+  const labels = [
+    ['数据画像', Boolean(snapshot?.profile)],
+    ['分析计划', Boolean(snapshot?.request)],
+    ['统计计算', Boolean(snapshot?.analysis)],
+    ['证据裁决', Boolean(snapshot?.verdict)],
+  ];
+  const row = element('div', 'progress-steps');
+  labels.forEach(([label, done], index) => {
+    const step = element('div', `progress-step${done ? ' is-done' : ''}`);
+    step.append(element('span', 'step-number', done ? '✓' : String(index + 1).padStart(2, '0')));
+    step.append(element('span', '', label));
+    row.append(step);
+  });
+  card.append(element('p', 'eyebrow', 'RUN PROGRESS'), row);
+  const message = state === 'analyzed'
+    ? '统计计算已保存，等待 Agent 根据预设阈值保存证据裁决。'
+    : state === 'planned'
+      ? '分析计划已保存，等待统计计算。'
+      : state === 'profiled'
+        ? '数据画像已保存，等待确认研究问题、方向和实际意义阈值。'
+        : state === 'invalid_artifact'
+          ? '这条运行包含无法验证的记录文件，请在对话中查看工具诊断。'
+          : '运行记录尚未完整；完成后，本页会自动更新。';
+  card.append(element('p', 'progress-message', message));
+}
+
+function summaryCard(label, value, detail = '', accent = '') {
+  const card = element('article', `metric-card${accent ? ` ${accent}` : ''}`);
+  card.append(element('span', 'metric-label', label));
+  card.append(element('strong', 'metric-value', value));
+  if (detail) card.append(element('span', 'metric-detail', detail));
+  return card;
+}
+
+function renderSummary(profile, request, analysis, verdict) {
+  const grid = byId('summary-grid');
+  grid.replaceChildren();
+  if (!analysis) {
+    grid.append(summaryCard('有效样本', profile ? (profile.complete_pair_count ?? profile.row_count ?? '—') : '—', profile?.design ? (designLabels[profile.design] || profile.design) : '等待数据画像'));
+    grid.append(summaryCard('分析状态', request ? '待统计' : '待计划', request ? '分析计划已保存' : '尚未保存分析计划'));
+    grid.append(summaryCard('证据裁决', verdict ? (verdictLabels[verdict.category] || verdict.category) : '等待统计', '统计完成后显示区间与实际意义判断'));
+    return;
+  }
+  const estimate = analysis.mean_difference_after_minus_before;
+  const ci = analysis.mean_difference_ci;
+  const ciText = Array.isArray(ci) && ci.length === 2 ? `[${fmt(ci[0])}, ${fmt(ci[1])}]${unit(request)}` : '未提供';
+  const n = analysis.n_complete_pairs ?? analysis.n_before ?? analysis.n_rows ?? '—';
+  grid.append(summaryCard('纳入分析', String(n), `设计：${designLabels[analysis.design] || analysis.design || '未提供'}`));
+  grid.append(summaryCard('平均变化', `${fmt(estimate)}${unit(request)}`, `95% CI ${ciText}`, 'metric-accent'));
+  grid.append(summaryCard('统计证据', `p ${pFmt(analysis.p_value)}`, `${analysis.effect_size_name || '效应量'}：${fmt(analysis.effect_size)}`));
+  grid.append(summaryCard('裁决状态', verdict ? (verdictLabels[verdict.category] || verdict.category) : '等待裁决', request && finite(request.meaningful_improvement_threshold) ? `实际意义阈值 ${fmt(request.meaningful_improvement_threshold)}${unit(request)}` : '尚无预设实际意义阈值', verdict ? 'metric-verdict' : ''));
+}
+
+function cardHeading(kicker, title, description = '') {
+  const heading = element('div', 'section-heading');
+  const copy = element('div');
+  copy.append(element('p', 'eyebrow', kicker), element('h2', '', title));
+  if (description) copy.append(element('p', 'section-description', description));
+  heading.append(copy);
+  return heading;
+}
+
+function addKeyValue(parent, label, value) {
+  const item = element('div', 'detail-row');
+  item.append(element('span', '', label), element('strong', '', value === undefined || value === null || value === '' ? '未提供' : String(value)));
+  parent.append(item);
+}
+
+function renderProfile(profile, request, analysis) {
+  const card = byId('profile-card');
+  card.replaceChildren(cardHeading('DATA QUALITY', '数据画像', '用于复核纳入情况和数据结构'));
+  if (!profile) {
+    appendParagraph(card, '尚未保存数据画像。');
+    return;
+  }
+  const details = element('div', 'detail-list');
+  addKeyValue(details, '研究设计', designLabels[profile.design] || profile.design);
+  addKeyValue(details, '数据布局', profile.data_layout === 'long' ? '长表' : '宽表');
+  addKeyValue(details, '配对依据', profile.pairing_basis === 'key' ? `配对键 ${profile.pairing_key || '未提供'}` : profile.pairing_basis || '不适用');
+  addKeyValue(details, '记录行数', profile.row_count);
+  addKeyValue(details, '完整配对 / 可用样本', profile.complete_pair_count ?? analysis?.n_complete_pairs ?? '未提供');
+  addKeyValue(details, '缺失值', `前/组 1：${profile.before_missing_count ?? '—'} · 后/组 2：${profile.after_missing_count ?? '—'}`);
+  addKeyValue(details, '非数值单元格', `前/组 1：${profile.before_non_numeric_count ?? '—'} · 后/组 2：${profile.after_non_numeric_count ?? '—'}`);
+  card.append(details);
+  appendList(card, '数据质量问题', profile.issues, 'text-list issue-list');
+  appendList(card, '注意事项', profile.warnings, 'text-list warning-list');
+  if (request) {
+    const plan = element('div', 'plan-strip');
+    plan.append(element('span', 'eyebrow', '已保存的分析计划'));
+    plan.append(element('p', '', `${request.outcome_name || '主要结局'} · 改善方向：${request.improvement_direction === 'decrease' ? '下降' : request.improvement_direction === 'increase' ? '上升' : '未提供'} · 阈值：${fmt(request.meaningful_improvement_threshold)}${unit(request)}`));
+    card.append(plan);
+  }
+}
+
+function renderDecision(snapshot, request, analysis, verdict) {
+  const card = byId('decision-card');
+  card.replaceChildren();
+  card.append(cardHeading('EVIDENCE VERDICT', '数据裁决', '将估计区间与预先设定的实际意义标准对照'));
+  if (!analysis) {
+    card.append(element('div', 'decision-empty', '统计完成后，这里会显示裁决依据。'));
+    return;
+  }
+  if (!verdict) {
+    card.append(element('span', 'decision-category pending', '尚未保存裁决'));
+    appendParagraph(card, '统计结果已保存。请让对话中的 Agent 按照预先确认的阈值完成裁决，然后刷新本页。', 'decision-summary');
+  } else {
+    const category = element('span', `decision-category ${verdict.category || ''}`, verdictLabels[verdict.category] || verdict.category || '裁决已保存');
+    card.append(category);
+    appendParagraph(card, verdict.summary, 'decision-summary');
+    appendList(card, '裁决依据', verdict.reasons, 'text-list');
+    appendList(card, '局限', verdict.limitations, 'text-list warning-list');
+    if (verdict.next_step) {
+      const next = element('div', 'next-step');
+      next.append(element('span', 'eyebrow', '建议下一步'), element('p', '', verdict.next_step));
+      card.append(next);
+    }
+  }
+  const ci = analysis.mean_difference_ci;
+  const threshold = request?.meaningful_improvement_threshold;
+  if (Array.isArray(ci) && ci.length === 2 && finite(threshold)) {
+    const thresholdInObservedDirection = request.improvement_direction === 'decrease' ? -threshold : threshold;
+    const lower = Math.min(ci[0], ci[1]);
+    const upper = Math.max(ci[0], ci[1]);
+    const relation = request.improvement_direction === 'decrease'
+      ? upper < thresholdInObservedDirection ? '整体超过下降阈值' : lower > thresholdInObservedDirection ? '区间整体未达到下降阈值' : '区间跨越下降阈值'
+      : lower > thresholdInObservedDirection ? '整体超过上升阈值' : upper < thresholdInObservedDirection ? '区间整体未达到上升阈值' : '区间跨越上升阈值';
+    const compare = element('div', 'threshold-compare');
+    compare.append(element('span', 'eyebrow', '区间与阈值'), element('strong', '', relation));
+    compare.append(element('span', '', `95% CI [${fmt(lower)}, ${fmt(upper)}]${unit(request)} · 阈值 ${fmt(threshold)}${unit(request)}`));
+    card.append(compare);
+  }
+  if (snapshot?.state === 'complete' && verdict?.saved_at) appendParagraph(card, `保存时间：${safeDate(verdict.saved_at)}`, 'saved-at');
+}
+
+function renderAnalysis(analysis, request) {
+  const card = byId('analysis-card');
+  card.replaceChildren(cardHeading('STATISTICAL ANALYSIS', '统计结果', '查看主分析估计、区间和敏感性分析'));
+  if (!analysis) {
+    appendParagraph(card, '统计计算尚未完成。');
+    return;
+  }
+  const metrics = element('div', 'analysis-metrics');
+  addKeyValue(metrics, analysis.design === 'paired' ? '前测均值' : '组 1 均值', `${fmt(analysis.mean_before)}${unit(request)}`);
+  addKeyValue(metrics, analysis.design === 'paired' ? '后测均值' : '组 2 均值', `${fmt(analysis.mean_after)}${unit(request)}`);
+  addKeyValue(metrics, '平均差异', `${fmt(analysis.mean_difference_after_minus_before)}${unit(request)}`);
+  const ci = analysis.mean_difference_ci;
+  addKeyValue(metrics, `${Math.round((analysis.confidence_level || 0.95) * 100)}% 置信区间`, Array.isArray(ci) && ci.length === 2 ? `[${fmt(ci[0])}, ${fmt(ci[1])}]${unit(request)}` : '未提供');
+  addKeyValue(metrics, '检验统计量 / df', `${fmt(analysis.statistic)} / ${fmt(analysis.degrees_of_freedom, 2)}`);
+  addKeyValue(metrics, '双侧 p 值', pFmt(analysis.p_value));
+  addKeyValue(metrics, analysis.effect_size_name || '效应量', fmt(analysis.effect_size));
+  addKeyValue(metrics, '分析方法', analysis.method_id || '未提供');
+  card.append(metrics);
+  if (analysis.notes?.length) appendList(card, '方法说明', analysis.notes, 'text-list');
+  if (analysis.sensitivity_analyses?.length) {
+    const sensitivity = element('div', 'sensitivity-list');
+    sensitivity.append(element('h3', '', '敏感性分析'));
+    for (const item of analysis.sensitivity_analyses) {
+      const row = element('div', 'sensitivity-row');
+      row.append(element('strong', '', item.method_label || item.method_id || '敏感性分析'));
+      row.append(element('span', '', `p ${pFmt(item.p_value)} · n ${item.n ?? '—'}`));
+      if (item.interpretation) row.append(element('p', '', item.interpretation));
+      sensitivity.append(row);
+    }
+    card.append(sensitivity);
+  }
+  if (analysis.distribution_diagnostics?.length) appendList(card, '分布诊断', analysis.distribution_diagnostics.map((item) => typeof item === 'string' ? item : `${item.label || item.name || '诊断'}：${item.summary || item.status || '已记录'}`), 'text-list');
+}
+
+function chartLabel(seriesId, analysis) {
+  if (seriesId === 'before') return analysis?.before_column || '组 1 / 前';
+  if (seriesId === 'after') return analysis?.after_column || '组 2 / 后';
+  if (seriesId === 'difference') return '配对差值';
+  return seriesId;
+}
+
+function addLegend(parent, items) {
+  const legend = element('div', 'chart-legend');
+  for (const item of items) {
+    const entry = element('span', 'legend-entry');
+    const swatch = element('i', `legend-swatch swatch-${item.id}`);
+    entry.append(swatch, element('span', '', item.label));
+    legend.append(entry);
+  }
+  parent.append(legend);
+}
+
+function numericDomain(values) {
+  const finiteValues = values.filter(finite);
+  if (!finiteValues.length) return null;
+  let min = Math.min(...finiteValues);
+  let max = Math.max(...finiteValues);
+  if (min === max) { min -= 1; max += 1; }
+  const pad = Math.max((max - min) * 0.15, Math.max(Math.abs(min), Math.abs(max), 1) * 0.05);
+  return [min - pad, max + pad];
+}
+
+function renderEstimateChart(target, analysis, request) {
+  const ci = analysis?.mean_difference_ci;
+  const estimate = analysis?.mean_difference_after_minus_before;
+  if (!Array.isArray(ci) || ci.length !== 2 || !ci.every(finite) || !finite(estimate)) {
+    target.append(element('p', 'chart-empty', '这条运行没有可绘制的均值差置信区间。'));
+    return;
+  }
+  const low = Math.min(...ci);
+  const high = Math.max(...ci);
+  const threshold = finite(request?.meaningful_improvement_threshold)
+    ? (request.improvement_direction === 'decrease' ? -request.meaningful_improvement_threshold : request.meaningful_improvement_threshold) : null;
+  const domain = numericDomain([0, low, high, estimate, threshold].filter(finite));
+  const x = (value) => 64 + ((value - domain[0]) / (domain[1] - domain[0])) * 600;
+  const svg = svgElement('svg', { viewBox: '0 0 720 210', role: 'img', 'aria-label': `平均差 ${fmt(estimate)}，置信区间 ${fmt(low)} 至 ${fmt(high)}` });
+  svg.append(svgElement('text', { x: 64, y: 26, class: 'chart-title' }, `${Math.round((analysis.confidence_level || 0.95) * 100)}% 置信区间与预设阈值`));
+  svg.append(svgElement('line', { x1: 64, y1: 112, x2: 664, y2: 112, class: 'chart-track' }));
+  svg.append(svgElement('line', { x1: x(0), y1: 55, x2: x(0), y2: 145, class: 'chart-zero' }));
+  if (threshold !== null) svg.append(svgElement('line', { x1: x(threshold), y1: 48, x2: x(threshold), y2: 150, class: 'chart-threshold' }));
+  svg.append(svgElement('line', { x1: x(low), y1: 112, x2: x(high), y2: 112, class: 'chart-interval' }));
+  svg.append(svgElement('circle', { cx: x(estimate), cy: 112, r: 8, class: 'chart-estimate' }));
+  svg.append(svgElement('text', { x: 64, y: 176, class: 'chart-axis', 'text-anchor': 'start' }, fmt(domain[0], 2)));
+  svg.append(svgElement('text', { x: x(0), y: 176, class: 'chart-axis', 'text-anchor': 'middle' }, '0'));
+  svg.append(svgElement('text', { x: 664, y: 176, class: 'chart-axis', 'text-anchor': 'end' }, fmt(domain[1], 2)));
+  target.append(svg);
+  const legend = [{ id: 'estimate', label: '均值差' }, { id: 'interval', label: '置信区间' }];
+  if (threshold !== null) legend.push({ id: 'threshold', label: `实际意义界线 ${fmt(threshold)}${unit(request)}` });
+  addLegend(target, legend);
+  target.append(element('p', 'chart-caption', `估计值 ${fmt(estimate)}${unit(request)} · 区间 [${fmt(low)}, ${fmt(high)}]${unit(request)}`));
+}
+
+function renderQuartileChart(target, analysis) {
+  const rows = analysis?.chart_data?.series_summaries;
+  const valid = Array.isArray(rows) ? rows.filter((row) => [row.q1, row.median, row.q3].every(finite)).slice(0, 4) : [];
+  if (!valid.length) { target.append(element('p', 'chart-empty', '这条运行没有分位数汇总。')); return; }
+  const domain = numericDomain(valid.flatMap((row) => [row.q1, row.median, row.q3]));
+  const x = (value) => 230 + ((value - domain[0]) / (domain[1] - domain[0])) * 420;
+  const height = 92 + valid.length * 58;
+  const svg = svgElement('svg', { viewBox: `0 0 720 ${height}`, role: 'img', 'aria-label': '各组及配对差值的四分位数摘要' });
+  svg.append(svgElement('text', { x: 28, y: 26, class: 'chart-title' }, 'Q1 — 中位数 — Q3（R7 线性插值）'));
+  valid.forEach((row, index) => {
+    const y = 72 + index * 58;
+    const colorId = colors[row.series_id] ? row.series_id : index === 0 ? 'before' : index === 1 ? 'after' : 'difference';
+    svg.append(svgElement('text', { x: 28, y: y + 4, class: 'chart-row-label' }, chartLabel(row.series_id, analysis)));
+    svg.append(svgElement('line', { x1: 230, y1: y, x2: 650, y2: y, class: 'chart-track' }));
+    svg.append(svgElement('line', { x1: x(row.q1), y1: y, x2: x(row.q3), y2: y, class: `quartile-band color-${colorId}` }));
+    svg.append(svgElement('line', { x1: x(row.median), y1: y - 12, x2: x(row.median), y2: y + 12, class: `quartile-median color-${colorId}` }));
+    svg.append(svgElement('text', { x: 230, y: y + 22, class: 'chart-small', 'text-anchor': 'start' }, fmt(row.q1, 2)));
+    svg.append(svgElement('text', { x: x(row.median), y: y - 17, class: 'chart-small', 'text-anchor': 'middle' }, fmt(row.median, 2)));
+    svg.append(svgElement('text', { x: 650, y: y + 22, class: 'chart-small', 'text-anchor': 'end' }, fmt(row.q3, 2)));
+  });
+  target.append(svg, element('p', 'chart-caption', '图中只展示四分位数摘要，不绘制参与者级原始观测。'));
+}
+
+function renderFrequencyChart(target, analysis) {
+  const histogram = analysis?.chart_data?.histogram;
+  const edges = histogram?.edges;
+  const series = histogram?.series;
+  if (!Array.isArray(edges) || edges.length < 2 || !Array.isArray(series) || !series.length || !edges.every(finite)) {
+    target.append(element('p', 'chart-empty', '这条运行没有频数分布汇总。'));
+    return;
+  }
+  const bins = Math.min(edges.length - 1, 24);
+  const safeSeries = series.filter((row) => Array.isArray(row.counts)).slice(0, 4);
+  const maxCount = Math.max(1, ...safeSeries.flatMap((row) => row.counts.slice(0, bins).filter(finite)));
+  const plot = { left: 62, top: 44, width: 590, height: 150 };
+  const groupWidth = plot.width / bins;
+  const barWidth = groupWidth / Math.max(safeSeries.length + 1, 2);
+  const svg = svgElement('svg', { viewBox: '0 0 720 250', role: 'img', 'aria-label': '按共同区间分箱的观测频数' });
+  svg.append(svgElement('text', { x: 62, y: 24, class: 'chart-title' }, '频数 · 各序列共用分箱边界'));
+  svg.append(svgElement('line', { x1: plot.left, y1: plot.top + plot.height, x2: plot.left + plot.width, y2: plot.top + plot.height, class: 'chart-axis-line' }));
+  safeSeries.forEach((row, seriesIndex) => {
+    const colorId = colors[row.series_id] ? row.series_id : seriesIndex === 0 ? 'before' : seriesIndex === 1 ? 'after' : 'difference';
+    row.counts.slice(0, bins).forEach((count, binIndex) => {
+      if (!finite(count)) return;
+      const height = (count / maxCount) * plot.height;
+      const x = plot.left + binIndex * groupWidth + (seriesIndex + 0.5) * barWidth;
+      svg.append(svgElement('rect', { x, y: plot.top + plot.height - height, width: Math.max(2, barWidth - 2), height, rx: 3, class: `histogram-bar color-${colorId}` }));
+    });
+  });
+  svg.append(svgElement('text', { x: plot.left, y: 220, class: 'chart-axis', 'text-anchor': 'start' }, fmt(edges[0], 2)));
+  svg.append(svgElement('text', { x: plot.left + plot.width / 2, y: 220, class: 'chart-axis', 'text-anchor': 'middle' }, fmt(edges[Math.floor(edges.length / 2)], 2)));
+  svg.append(svgElement('text', { x: plot.left + plot.width, y: 220, class: 'chart-axis', 'text-anchor': 'end' }, fmt(edges[bins], 2)));
+  target.append(svg);
+  addLegend(target, safeSeries.map((row, index) => ({ id: colors[row.series_id] ? row.series_id : index === 0 ? 'before' : index === 1 ? 'after' : 'difference', label: chartLabel(row.series_id, analysis) })));
+}
+
+function renderChart(analysis, request) {
+  const target = byId('chart-content');
+  target.replaceChildren();
+  if (!analysis) { target.append(element('p', 'chart-empty', '完成统计计算后，这里会展示汇总图表。')); return; }
+  if (activeChart === 'quartiles') renderQuartileChart(target, analysis);
+  else if (activeChart === 'frequency') renderFrequencyChart(target, analysis);
+  else renderEstimateChart(target, analysis, request);
+}
+
+function markdownReport(snapshot) {
+  const profile = snapshot.profile || {};
+  const request = snapshot.request || {};
+  const analysis = snapshot.analysis || {};
+  const verdict = snapshot.verdict || {};
+  const ci = Array.isArray(analysis.mean_difference_ci) ? analysis.mean_difference_ci.map((value) => fmt(value)).join('–') : '未提供';
+  const lines = [
+    '# 科研证据裁决报告', '', `- 运行 ID：${snapshot.run_id}`,
+    `- 研究设计：${designLabels[profile.design || analysis.design] || profile.design || analysis.design || '未提供'}`,
+    `- 结局：${request.outcome_name || '未提供'}${request.outcome_unit ? `（${request.outcome_unit}）` : ''}`,
+    `- 纳入样本：${analysis.n_complete_pairs ?? analysis.n_before ?? analysis.n_rows ?? '未提供'}`,
+    `- 均值差：${fmt(analysis.mean_difference_after_minus_before)} ${request.outcome_unit || ''}`,
+    `- ${Math.round((analysis.confidence_level || 0.95) * 100)}% CI：${ci}`,
+    `- 统计量：${fmt(analysis.statistic)}，df=${fmt(analysis.degrees_of_freedom, 2)}，p=${pFmt(analysis.p_value)}`,
+    `- 效应量：${analysis.effect_size_name || '未提供'} ${fmt(analysis.effect_size)}`,
+    `- 实际意义阈值：${fmt(request.meaningful_improvement_threshold)} ${request.outcome_unit || ''}`,
+    `- 裁决：${verdictLabels[verdict.category] || verdict.category || '尚未保存'}`,
+    '', '## 裁决摘要', '', verdict.summary || '尚未保存裁决。', '', '## 裁决依据',
+    ...(verdict.reasons || []).map((item) => `- ${item}`), '', '## 局限',
+    ...(verdict.limitations || []).map((item) => `- ${item}`), '', '## 下一步', '', verdict.next_step || '未提供', '',
+    '本报告基于保存的汇总统计结果；请结合研究设计和数据质量解释，不将观察性前后变化直接表述为因果效果。',
+  ];
+  return lines.join('\n');
+}
+
+function downloadReport() {
+  if (!selectedSnapshot?.analysis) return;
+  const file = new Blob([markdownReport(selectedSnapshot)], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(file);
+  const link = element('a');
+  link.href = url;
+  link.download = `evidence-verdict-${selectedSnapshot.run_id}.md`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function refreshSelected() {
+  if (selectedRunId) await selectRun(selectedRunId, { updateUrl: false });
+  await loadRuns();
+}
+
+document.querySelectorAll('[data-chart]').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    activeChart = tab.dataset.chart;
+    document.querySelectorAll('[data-chart]').forEach((item) => item.setAttribute('aria-selected', String(item === tab)));
+    renderChart(selectedSnapshot?.analysis, selectedSnapshot?.request);
+  });
+});
+byId('refresh-runs').addEventListener('click', () => loadRuns());
+byId('refresh-current').addEventListener('click', refreshSelected);
+byId('load-more').addEventListener('click', () => loadRuns({ append: true }));
+byId('export-report').addEventListener('click', downloadReport);
+byId('copy-run-id').addEventListener('click', async (event) => {
+  const runId = event.currentTarget.dataset.runId;
+  if (!runId) return;
+  try {
+    await navigator.clipboard.writeText(runId);
+    event.currentTarget.textContent = '已复制';
+    setTimeout(() => { event.currentTarget.textContent = '复制运行 ID'; }, 1400);
+  } catch {
+    event.currentTarget.textContent = runId;
+  }
+});
+
+loadRuns();
+setInterval(() => {
+  if (selectedRunId && !document.hidden) selectRun(selectedRunId, { updateUrl: false });
+}, 4000);
+setInterval(() => {
+  if (!document.hidden) loadRuns();
+}, 12000);

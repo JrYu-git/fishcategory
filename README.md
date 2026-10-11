@@ -10,6 +10,7 @@
 - 原始 CSV 默认不归档。只有用户明确同意后，`save_analysis_request` 才将经 SHA-256 核验的输入副本保存到运行目录；原文件丢失时可据此恢复分析，原文件内容改变时仍要求重新画像。
 - `list_recent_runs` 可在工具派发结果未知时分页列出已保存运行及真实 UUID（默认 10 条，每页最多 100 条），返回总数和下一页偏移量；按输入文件和哈希唯一匹配后再恢复，不需要猜测或连续重试。
 - `run_stats` 按已保存请求运行主 t 检验，返回对应的秩检验敏感性分析和只含分位数/分箱频数的图表汇总。源码默认使用 `scripts/run_stats.py` 和 `requirements.txt`；Windows 自包含包通过 `RESEARCH_EVIDENCE_STATS_SCRIPT` 选择 `scripts/run_stats_portable.py`，用 Python 标准库计算。
+- 便携包在启动时运行 `scripts/dashboard-server.mjs`，并在浏览器新标签页提供独立的裁决工作台。页面只读取工作区中已保存的聚合画像、统计与裁决产物，不提供 CSV 下载或原始观测接口；服务只绑定 `127.0.0.1`，随 `stop.bat` 一起停止。
 - `save_verdict` 保存三档裁决，检查置信区间与记录阈值的机械关系，并拒绝对退化结果作肯定裁决。
 - 对话框支持拖入 UTF-8 CSV，或通过文件选择器上传；文件保存到当前会话工作区的 `uploads/`，并把相对路径放入输入框。上传通过显式的 `services.effect` 执行，AGH 会先请求用户确认。浏览器拖放仅限 4 MB；工作区内手动放置的 CSV 仍可使用工具支持的 25 MB 上限。
 
@@ -27,6 +28,7 @@
 ## 目录
 
 - `plugin/`：AGH 后端插件、只读服务、客户端面板、CSV 与工作区工具。
+- `dashboard/` 与 `scripts/dashboard-server.mjs`：独立的本地裁决结果网页、运行记录导航和汇总图表。
 - `package.json`：AGH 后端行、客户端描述和工具扩展入口。
 - `skills/evidence-adjudication/SKILL.md`：裁决标准和需要向用户确认的问题。
 - `workflow/`：Agent 编排说明与阶段交接约定。

@@ -7,7 +7,7 @@
     "publicConfig": {
       "label": "科研证据裁决"
     },
-    "services": ["evidence.adjudication", "evidence.uploadcsv"],
+    "services": ["evidence.adjudication", "evidence.uploadcsv", "evidence.dashboard"],
     "projections": []
   }
 }

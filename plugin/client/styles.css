@@ -336,3 +336,35 @@
 .rea-preview-scroll th, .rea-preview-scroll td { padding: .3rem .45rem; border-right: 1px solid rgba(255,255,255,.12); border-bottom: 1px solid rgba(255,255,255,.1); }
 .rea-mapping-controls { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: .55rem; }
 .rea-mapping-controls label { display: flex; align-items: center; gap: .3rem; }
+
+.rea-launcher {
+  --rea-bg: #0b1425;
+  --rea-text: #edf5ff;
+  --rea-muted: #9aadc2;
+  --rea-accent: #69e4cf;
+  display: grid;
+  gap: .78rem;
+  min-width: 16rem;
+  max-width: 28rem;
+  padding: 1rem;
+  border: 1px solid rgba(151, 193, 222, .18);
+  border-radius: 1.15rem;
+  background: radial-gradient(ellipse at 88% 0%, rgba(59, 155, 180, .18), transparent 38%), linear-gradient(155deg, #111c30 0%, var(--rea-bg) 56%, #0d1928 100%);
+  box-shadow: 0 1.2rem 3rem rgba(0, 8, 20, .26), inset 0 1px 0 rgba(255, 255, 255, .045);
+  color: var(--rea-text);
+  font-size: .82rem;
+  line-height: 1.5;
+}
+.rea-launcher-brand { display: flex; align-items: center; gap: .72rem; }
+.rea-launcher-mark { display: flex; width: 2.55rem; height: 2.55rem; flex: 0 0 auto; align-items: center; justify-content: center; gap: .19rem; border: 1px solid rgba(105, 228, 207, .35); border-radius: .8rem; background: rgba(105, 228, 207, .09); }
+.rea-launcher-mark i { display: block; width: .22rem; border-radius: 99px; background: var(--rea-accent); }
+.rea-launcher-mark i:nth-child(1) { height: .7rem; opacity: .65; }
+.rea-launcher-mark i:nth-child(2) { height: 1.2rem; }
+.rea-launcher-mark i:nth-child(3) { height: .92rem; opacity: .8; }
+.rea-launcher-eyebrow { color: var(--rea-accent); font-size: .58rem; font-weight: 800; letter-spacing: .14em; }
+.rea-launcher h2 { margin: .12rem 0 0; font-size: .98rem; letter-spacing: .01em; }
+.rea-launcher-copy, .rea-launcher-status { margin: 0; color: var(--rea-muted); font-size: .72rem; }
+.rea-launcher-link { display: flex; align-items: center; justify-content: space-between; gap: .6rem; width: 100%; padding: .68rem .78rem; border: 1px solid rgba(105, 228, 207, .43); border-radius: .65rem; background: linear-gradient(135deg, #69e4cf, #63cbd9); color: #071b26; font: inherit; font-size: .76rem; font-weight: 800; text-decoration: none; cursor: pointer; }
+.rea-launcher-link:hover:not(:disabled) { filter: brightness(1.06); }
+.rea-launcher-link:disabled { cursor: wait; opacity: .68; }
+.rea-launcher-status { min-height: 1.1em; font-size: .66rem; }
