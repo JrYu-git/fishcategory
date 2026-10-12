@@ -141,8 +141,13 @@ export async function profileData(args, { workspaceRoot } = {}) {
   }
 
   if (headers.some((header) => header === '')) issues.push('One or more column names are empty. Give every CSV column a name.');
-  const duplicateHeaders = headers.filter((name, index) => headers.indexOf(name) !== index);
-  if (duplicateHeaders.length > 0) issues.push('Column names must be unique after trimming spaces.');
+  const seenHeaders = new Set();
+  let hasDuplicateHeader = false;
+  for (const name of headers) {
+    if (seenHeaders.has(name)) hasDuplicateHeader = true;
+    else seenHeaders.add(name);
+  }
+  if (hasDuplicateHeader) issues.push('Column names must be unique after trimming spaces.');
 
   const expectedWidth = headers.length;
   const malformedRows = dataRows.reduce((indices, row, index) => {

@@ -16,6 +16,9 @@ from statistics_support import build_chart_data, build_sensitivity_analyses, bui
 
 VERSION = "0.4.0-portable"
 MAX_CSV_ROWS = 250_000
+MAX_CSV_COLUMNS = 512
+MAX_CSV_CELLS = 2_000_000
+MAX_CSV_BYTES = 25 * 1024 * 1024
 MAX_CSV_FIELD_CHARS = 25 * 1024 * 1024
 MIN_SUPPORTED_ALPHA = 1e-12
 MISSING_TOKENS = {"", "na", "n/a", "n.a.", "null", "none", "nan", "missing", "unknown", "."}
@@ -257,11 +260,13 @@ def newcombe_risk_difference(reference, comparison, alpha):
 
 def read_frame(source):
     if source == "-":
-        text = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8-sig", newline="")
-        close_text = False
+        raw = sys.stdin.buffer.read(MAX_CSV_BYTES + 1)
     else:
-        text = open(source, "r", encoding="utf-8-sig", newline="")
-        close_text = True
+        with open(source, "rb") as source_file:
+            raw = source_file.read(MAX_CSV_BYTES + 1)
+    if len(raw) > MAX_CSV_BYTES:
+        raise ValueError("CSV files must be no larger than 25 MB.")
+    text = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8-sig", newline="")
     try:
         csv.field_size_limit(MAX_CSV_FIELD_CHARS)
         reader = csv.reader(text, strict=True)
@@ -272,19 +277,24 @@ def read_frame(source):
                 break
         if not headers:
             raise ValueError("CSV has no header or data rows.")
+        if len(headers) > MAX_CSV_COLUMNS:
+            raise ValueError(f"CSV exceeds the supported {MAX_CSV_COLUMNS:,}-column limit.")
         rows = []
+        total_cells = len(headers)
         for row in reader:
             if not row:  # A physical blank line is not a CSV observation.
                 continue
             if len(row) != len(headers):
                 raise ValueError("CSV data row has a different number of cells than the header.")
+            total_cells += len(row)
+            if total_cells > MAX_CSV_CELLS:
+                raise ValueError(f"CSV exceeds the supported {MAX_CSV_CELLS:,}-cell limit.")
             if len(rows) >= MAX_CSV_ROWS:
                 raise ValueError(f"CSV exceeds the {MAX_CSV_ROWS:,} data-row limit.")
             rows.append([str(cell) for cell in row])
         return headers, rows
     finally:
-        if close_text:
-            text.close()
+        text.close()
 
 
 def parse_numeric_column(rows, index, name):
@@ -546,7 +556,10 @@ def run(args):
             "The outcome-range missing-data sensitivity analysis is not implemented for multi-group analyses; no observations are excluded unless allow_incomplete_cases was explicitly enabled.",
         ]
     if constant_difference:
-        notes.append("Observed differences had zero variance; the interval is degenerate and the standardized effect size is undefined.")
+        if args.design == "paired":
+            notes.append("All observed within-unit differences were identical; the paired-difference standard deviation is zero, so the confidence interval collapses to the observed mean difference and Cohen's dz is undefined.")
+        else:
+            notes.append("The selected independent groups have zero within-group variance, so the standard error is zero and the confidence interval collapses to the observed mean difference; Cohen's d is undefined.")
     if group_analysis is not None and sum(group["missing"] for group in group_analysis["groups"]) > 0:
         notes.append(f"{sum(group['missing'] for group in group_analysis['groups'])} incomplete group observation(s) were excluded only because allow_incomplete_cases was explicitly enabled.")
     elif dropped_before or dropped_after:

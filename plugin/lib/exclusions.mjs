@@ -61,7 +61,7 @@ export async function saveExclusionLog(runDirectory, log) {
   try {
     await writeJsonArtifact(runDirectory, LOG_FILE, log);
   } catch (error) {
-    if (!String(error?.message ?? '').includes('already exists')) throw error;
+    if (error?.code !== 'EEXIST') throw error;
     const saved = await readJsonArtifact(runDirectory, LOG_FILE);
     if (JSON.stringify(saved) !== JSON.stringify(log)) throw new Error('A different exclusion log already exists for this run.');
   }

@@ -76,7 +76,7 @@ async function ensureInputSnapshot(run, request, workspaceRoot) {
       await writeBytesArtifact(run.runDirectory, 'input-snapshot.csv', source.bytes);
       bytes = source.bytes;
     } catch (error) {
-      if (!String(error?.message ?? '').includes('already exists')) throw error;
+      if (error?.code !== 'EEXIST') throw error;
       bytes = await readFile(path.join(run.runDirectory, 'input-snapshot.csv'));
       if (sha256(bytes) !== request.file_sha256) throw new Error('A concurrent input snapshot did not match this run and will not be used.');
     }
@@ -97,7 +97,7 @@ async function ensureInputSnapshot(run, request, workspaceRoot) {
       await writeJsonArtifact(run.runDirectory, 'input-snapshot.json', newMetadata);
       metadata = newMetadata;
     } catch (error) {
-      if (!String(error?.message ?? '').includes('already exists')) throw error;
+      if (error?.code !== 'EEXIST') throw error;
       metadata = await readJsonArtifact(run.runDirectory, 'input-snapshot.json');
       if (metadata.run_id !== request.run_id || metadata.file_sha256 !== request.file_sha256) throw new Error('A concurrent input snapshot record did not match this run.');
     }
@@ -107,6 +107,15 @@ async function ensureInputSnapshot(run, request, workspaceRoot) {
 
 function sameRequest(left, right) {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+async function reuseSavedRequest(run, existing, request, workspaceRoot) {
+  const comparable = { ...request, saved_at: existing.saved_at };
+  if (!sameRequest(existing, comparable)) {
+    throw new Error('A different analysis request is already saved for this run. Profile the data again to start a new run with a revised plan.');
+  }
+  if (existing.archive_input_snapshot) await ensureInputSnapshot(run, existing, workspaceRoot);
+  return { ...existing, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis-request.json`, reused_saved_request: true };
 }
 
 async function readOptionalArtifact(runDirectory, fileName) {
@@ -180,15 +189,20 @@ export async function saveAnalysisRequest(args, { workspaceRoot } = {}) {
 
   const existing = await readOptionalArtifact(run.runDirectory, 'analysis-request.json');
   if (existing) {
-    const comparable = { ...request, saved_at: existing.saved_at };
-    if (!sameRequest(existing, comparable)) {
-      throw new Error('A different analysis request is already saved for this run. Profile the data again to start a new run with a revised plan.');
-    }
-    if (existing.archive_input_snapshot) await ensureInputSnapshot(run, existing, workspaceRoot);
-    return { ...existing, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis-request.json`, reused_saved_request: true };
+    return reuseSavedRequest(run, existing, request, workspaceRoot);
   }
 
+  try {
+    await writeJsonArtifact(run.runDirectory, 'analysis-request.json', request);
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error;
+    const raced = await readOptionalArtifact(run.runDirectory, 'analysis-request.json');
+    if (!raced) throw error;
+    return reuseSavedRequest(run, raced, request, workspaceRoot);
+  }
+  // Publish the user's immutable plan before creating an optional raw-data copy.
+  // A losing concurrent request must not leave a snapshot behind if the saved
+  // request did not authorize retaining the CSV.
   if (request.archive_input_snapshot) await ensureInputSnapshot(run, request, workspaceRoot);
-  await writeJsonArtifact(run.runDirectory, 'analysis-request.json', request);
   return { ...request, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis-request.json`, reused_saved_request: false };
 }

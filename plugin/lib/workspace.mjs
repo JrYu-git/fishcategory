@@ -260,7 +260,11 @@ export async function writeJsonArtifact(runDirectory, fileName, value) {
     // fails with EEXIST instead of replacing a previously saved evidence artifact.
     await link(temporary, destination);
   } catch (error) {
-    if (error?.code === 'EEXIST') throw new Error(`Artifact ${fileName} already exists and will not be overwritten.`);
+    if (error?.code === 'EEXIST') {
+      const conflict = new Error(`Artifact ${fileName} already exists and will not be overwritten.`);
+      conflict.code = 'EEXIST';
+      throw conflict;
+    }
     throw error;
   } finally {
     if (handle) {
@@ -287,7 +291,11 @@ export async function writeBytesArtifact(runDirectory, fileName, bytes) {
     handle = undefined;
     await link(temporary, destination);
   } catch (error) {
-    if (error?.code === 'EEXIST') throw new Error(`Artifact ${fileName} already exists and will not be overwritten.`);
+    if (error?.code === 'EEXIST') {
+      const conflict = new Error(`Artifact ${fileName} already exists and will not be overwritten.`);
+      conflict.code = 'EEXIST';
+      throw conflict;
+    }
     throw error;
   } finally {
     if (handle) {

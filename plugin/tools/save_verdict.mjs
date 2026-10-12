@@ -109,7 +109,7 @@ export async function saveVerdict(args, { workspaceRoot } = {}) {
   try {
     await writeJsonArtifact(run.runDirectory, 'verdict.json', verdict);
   } catch (error) {
-    if (!String(error?.message ?? '').includes('already exists')) throw error;
+    if (error?.code !== 'EEXIST') throw error;
     const saved = await readJsonArtifact(run.runDirectory, 'verdict.json');
     const sameVerdict = ['run_id', 'category', 'effect_direction', 'meaningful_worsening_supported', 'summary', 'next_step', 'analysis_sha256']
       .every((key) => saved[key] === verdict[key]) &&

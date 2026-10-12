@@ -2,6 +2,7 @@
 """Run primary t-tests plus design-matched rank-based sensitivity checks."""
 
 import argparse
+import io
 import json
 import math
 import os
@@ -21,6 +22,9 @@ from statistics_support import build_chart_data, build_sensitivity_analyses, bui
 
 VERSION = "0.4.0"
 MAX_CSV_ROWS = 250_000
+MAX_CSV_COLUMNS = 512
+MAX_CSV_CELLS = 2_000_000
+MAX_CSV_BYTES = 25 * 1024 * 1024
 MIN_SUPPORTED_ALPHA = 1e-12
 MISSING_TOKENS = {"", "na", "n/a", "n.a.", "null", "none", "nan", "missing", "unknown", "."}
 
@@ -205,9 +209,15 @@ def validate_pairing(frame, pairing_key, row_order_confirmed):
 
 def run(args):
     try:
-        source = sys.stdin.buffer if args.csv == "-" else args.csv
+        if args.csv == "-":
+            csv_bytes = sys.stdin.buffer.read(MAX_CSV_BYTES + 1)
+        else:
+            with open(args.csv, "rb") as csv_file:
+                csv_bytes = csv_file.read(MAX_CSV_BYTES + 1)
+        if len(csv_bytes) > MAX_CSV_BYTES:
+            raise ValueError("CSV files must be no larger than 25 MB.")
         frame = pd.read_csv(
-            source,
+            io.BytesIO(csv_bytes),
             dtype=str,
             keep_default_na=False,
             encoding="utf-8-sig",
@@ -217,6 +227,10 @@ def run(args):
         )
         if len(frame) > MAX_CSV_ROWS:
             raise ValueError(f"CSV exceeds the {MAX_CSV_ROWS:,} data-row limit.")
+        if len(frame.columns) > MAX_CSV_COLUMNS:
+            raise ValueError(f"CSV exceeds the supported {MAX_CSV_COLUMNS:,}-column limit.")
+        if (len(frame) + 1) * len(frame.columns) > MAX_CSV_CELLS:
+            raise ValueError(f"CSV exceeds the supported {MAX_CSV_CELLS:,}-cell limit.")
         frame.columns = [str(name).strip() for name in frame.columns]
         if frame.empty and len(frame.columns) == 0:
             raise ValueError("CSV has no header or data rows.")
@@ -441,7 +455,10 @@ def run(args):
                 "The outcome-range missing-data sensitivity analysis is not implemented for multi-group analyses; no observations are excluded unless allow_incomplete_cases was explicitly enabled.",
             ]
         if constant_difference:
-            notes.append("Observed differences had zero variance; the interval is degenerate and the standardized effect size is undefined.")
+            if args.design == "paired":
+                notes.append("All observed within-unit differences were identical; the paired-difference standard deviation is zero, so the confidence interval collapses to the observed mean difference and Cohen's dz is undefined.")
+            else:
+                notes.append("The selected independent groups have zero within-group variance, so the standard error is zero and the confidence interval collapses to the observed mean difference; Cohen's d is undefined.")
         if group_analysis is not None and sum(group['missing'] for group in group_analysis['groups']) > 0:
             notes.append(f"{sum(group['missing'] for group in group_analysis['groups'])} incomplete group observation(s) were excluded only because allow_incomplete_cases was explicitly enabled.")
         elif dropped_before or dropped_after:

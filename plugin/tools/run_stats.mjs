@@ -266,7 +266,7 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     await writeJsonArtifact(run.runDirectory, 'analysis.json', analysis);
     return { ...analysis, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: false };
   } catch (error) {
-    if (!String(error?.message ?? '').includes('already exists')) throw error;
+    if (error?.code !== 'EEXIST') throw error;
     const saved = await readJsonArtifact(run.runDirectory, 'analysis.json');
     if (saved.file_sha256 !== currentHash || !sameRequest(saved.analysis_request, request)) throw error;
     validateAnalysisResult(saved, { runId: args.run_id, request, profile, inputSummary, allowLegacy: true });

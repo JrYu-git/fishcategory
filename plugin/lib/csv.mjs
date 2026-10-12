@@ -4,7 +4,14 @@ const MISSING_TOKENS = new Set([
 
 const NUMERIC_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
 
-export function parseCsv(text, { maxRows = 250_000 } = {}) {
+export const MAX_CSV_COLUMNS = 512;
+export const MAX_CSV_CELLS = 2_000_000;
+
+export function parseCsv(text, {
+  maxRows = 250_000,
+  maxColumns = MAX_CSV_COLUMNS,
+  maxCells = MAX_CSV_CELLS,
+} = {}) {
   if (typeof text !== 'string') throw new TypeError('CSV content must be text');
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
 
@@ -14,8 +21,12 @@ export function parseCsv(text, { maxRows = 250_000 } = {}) {
   let inQuotes = false;
   let afterQuote = false;
   let recordNumber = 1;
+  let totalCells = 0;
 
   const finishCell = () => {
+    if (row.length >= maxColumns) {
+      throw new Error(`CSV exceeds the supported ${maxColumns.toLocaleString()}-column limit`);
+    }
     row.push(cell);
     cell = '';
     afterQuote = false;
@@ -24,6 +35,10 @@ export function parseCsv(text, { maxRows = 250_000 } = {}) {
   const finishRow = () => {
     finishCell();
     if (!(row.length === 1 && row[0] === '')) {
+      totalCells += row.length;
+      if (totalCells > maxCells) {
+        throw new Error(`CSV exceeds the supported ${maxCells.toLocaleString()}-cell limit`);
+      }
       rows.push(row);
       if (rows.length > maxRows + 1) {
         throw new Error(`CSV exceeds the ${maxRows.toLocaleString()} data-row limit`);
