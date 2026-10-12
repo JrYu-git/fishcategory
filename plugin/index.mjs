@@ -141,7 +141,7 @@ function toolResult(structured) {
 const STABLE_ERROR_CODES = new Set([
   'WORKSPACE', 'DATA', 'PARAMETER', 'RUNNER_TIMEOUT', 'DEPENDENCY',
   'RUNNER_OUTPUT_LIMIT', 'RUNNER_FAILED', 'RUNNER_EXIT', 'INVALID_RUNNER_OUTPUT',
-  'CONFLICT', 'INCOMPLETE_RUN', 'TOOL_EXECUTION_FAILED',
+  'CONFLICT', 'INCOMPLETE_RUN', 'VERDICT_MISMATCH', 'TOOL_EXECUTION_FAILED',
 ]);
 const ERROR_CODE_ALIASES = {
   EACCES: 'WORKSPACE',
@@ -164,19 +164,69 @@ const ERROR_ACTIONS = {
   INVALID_RUNNER_OUTPUT: '统计程序没有返回可验证的结果。请检查 runner 版本和日志，不要手工补造正式产物。',
   CONFLICT: '此 run_id 已有不同内容的正式产物。请重新画像以创建新 run_id，不要覆盖或混用产物。',
   INCOMPLETE_RUN: '运行记录缺少必需阶段。先查询该 run_id 的状态，再从最后一个完整阶段恢复。',
-  TOOL_EXECUTION_FAILED: '操作未完成。保留工具名称、错误码和日志，确认输入及工作区后再重试。',
+  VERDICT_MISMATCH: '根据统计结果中的置信区间和已确认阈值重新选择裁决类别；区间未完全越过阈值时，应选择“证据不足”。',
+  TOOL_EXECUTION_FAILED: '请记录工具名和错误码；若便携包日志中有对应记录，请一并交给维护者。不要把失败当作成功结果。',
 };
+
+const ERROR_MESSAGES = {
+  WORKSPACE: '无法访问当前工作区或指定文件。',
+  DATA: '数据文件或记录不符合当前分析流程的要求。',
+  PARAMETER: '工具输入缺少必需信息，或参数组合不受支持。',
+  RUNNER_TIMEOUT: '统计计算超时，未生成可用结果。',
+  DEPENDENCY: '统计环境缺少运行所需的依赖。',
+  RUNNER_OUTPUT_LIMIT: '统计程序的输出超过支持上限。',
+  RUNNER_FAILED: '统计程序运行失败，未生成可用结果。',
+  RUNNER_EXIT: '统计程序异常退出，未生成可用结果。',
+  INVALID_RUNNER_OUTPUT: '统计程序返回的结果未通过完整性检查。',
+  CONFLICT: '这条运行记录已有不同内容，系统没有覆盖原记录。',
+  INCOMPLETE_RUN: '这条分析记录缺少必需阶段，当前操作无法继续。',
+  VERDICT_MISMATCH: '请求保存的裁决类别与统计区间和实际意义阈值不一致。',
+  TOOL_EXECUTION_FAILED: '工具操作未完成，原因无法自动分类。',
+};
+
+function classifyToolError(message, rawCode) {
+  const candidate = ERROR_CODE_ALIASES[rawCode] ?? rawCode;
+  if (STABLE_ERROR_CODES.has(candidate) && candidate !== 'TOOL_EXECUTION_FAILED') return candidate;
+  if (/confidence interval.*(?:threshold|practical)|practical threshold/iu.test(message)) return 'VERDICT_MISMATCH';
+  if (/selected CSV path|file not found|no such file/iu.test(message)) return 'WORKSPACE';
+  if (/workspace|file path|directory|ENOENT|EACCES|EPERM|ENOTDIR|EISDIR|ENOSPC/iu.test(message)) return 'WORKSPACE';
+  if (/already exists|already saved|conflict|concurrent|does not match|do not match|changed after|SHA-?256|different .*record/iu.test(message)) return 'CONFLICT';
+  if (/incomplete|missing (?:a |the |required )?(?:analysis|profile|request|statistical|verdict|stage)|must first|before (?:saving|running|using)/iu.test(message)) return 'INCOMPLETE_RUN';
+  if (/must be|is required|are required|must contain|must name|choose either|provide both|only supports|not supported|unsupported|invalid (?:argument|parameter|run_id)|run_id/iu.test(message)) return 'PARAMETER';
+  if (/CSV|column|header|row|group|observation|numeric|measurement|pairing|statistical result|confidence interval|effect size|missing value/iu.test(message)) return 'DATA';
+  return STABLE_ERROR_CODES.has(candidate) ? candidate : 'TOOL_EXECUTION_FAILED';
+}
+
+function translateToolError(message, code) {
+  const missingColumn = message.match(/(?:column|group column|value column|pairing key column)\s+"([^"]{1,120})"\s+was not found/iu);
+  if (missingColumn) return `在 CSV 中找不到“${missingColumn[1]}”列。请核对表头拼写，并确认选择了正确的宽表或长表布局。`;
+  if (/before_column and after_column must be different/iu.test(message)) return '比较列不能相同；请选择两列不同的测量值。';
+  if (/pairing key.*(?:unique|duplicate)|duplicate.*pairing/iu.test(message)) return '配对编号存在重复或无法唯一识别。请检查每个研究对象是否只有一条匹配记录。';
+  if (/different number of cells than (?:its )?header|different number of cells than the header/iu.test(message)) return 'CSV 中有些数据行的字段数与表头不一致。请检查逗号、引号和每行列数。';
+  if (/Unexpected quote|Unclosed quoted field|Unexpected character after a quoted field/iu.test(message)) return 'CSV 的引号或分隔符格式有误。请用电子表格软件重新导出为 CSV，再创建数据画像。';
+  if (/exceeds the .*?(?:row|column|cell|size).*?limit|supported .*?limit/iu.test(message)) return 'CSV 超出当前支持的数据规模。请检查文件大小、行数和列数；不要为了通过分析而无记录地删改观测。';
+  if (code === 'VERDICT_MISMATCH') return '裁决类别与置信区间和预设实际意义阈值不一致。';
+  if (/active Agnes workspace could not be determined|workspace-bound session/iu.test(message)) return '没有识别到当前工作区。请从便携包启动 AGH，并在工作区会话中重试。';
+  if (/run_id must be the (?:exact )?UUID|run_id is required/iu.test(message)) return '运行编号无效或缺失。请使用数据画像工具刚返回的完整 UUID，不要自行编造或截短。';
+  if (/CSV changed after profiling|source file changed after conversion/iu.test(message)) return 'CSV 在创建数据画像后发生了变化。请重新创建数据画像，并基于新画像确认分析计划。';
+  if (/existing .*?(?:does not match|failed its SHA-256)|artifacts do not share/iu.test(message)) return '已保存的分析文件与当前运行编号或数据不一致。请重新创建数据画像以生成新的运行编号。';
+  if (code === 'WORKSPACE') return '当前工作区或文件不可访问。请确认文件仍位于工作区内、名称正确且文件夹未被移动。';
+  if (code === 'DATA') return '请核对 CSV 表头、数据值、配对编号和组别标签；修正源文件后重新创建数据画像。';
+  if (code === 'PARAMETER') return '请核对必填参数、运行编号、设计类型、列名和用户已确认的分析计划。';
+  if (code === 'CONFLICT') return '当前请求与已保存的运行记录不一致。请重新创建数据画像以开始一条新记录。';
+  if (code === 'INCOMPLETE_RUN') return '请先完成数据画像和分析计划，再继续当前统计或裁决步骤。';
+  return ERROR_MESSAGES[code] || '操作未完成，请检查输入并稍后重试。';
+}
 
 function toolErrorResult(toolName, error) {
   const rawMessage = error && typeof error.message === 'string' ? error.message : String(error);
-  const message = rawMessage.slice(0, 2000);
   const rawCode = error && typeof error.code === 'string' ? error.code : 'TOOL_EXECUTION_FAILED';
-  const candidate = ERROR_CODE_ALIASES[rawCode] ?? rawCode;
-  const code = STABLE_ERROR_CODES.has(candidate) ? candidate : 'TOOL_EXECUTION_FAILED';
+  const code = classifyToolError(rawMessage, rawCode);
+  const message = translateToolError(rawMessage, code);
   const action = ERROR_ACTIONS[code];
   const structured = { error: { tool: toolName, code, message, action } };
   return {
-    content: [{ type: 'text', text: `${toolName} failed (${code}): ${message}\n建议：${action}` }],
+    content: [{ type: 'text', text: `工具 ${toolName} 执行未完成（${code}）：${message}\n下一步：${action}` }],
     isError: true,
     structured,
   };
