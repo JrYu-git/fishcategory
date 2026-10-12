@@ -6,6 +6,40 @@ let stagedCsvFile = null;
 let uploadedCsvAttachment = null;
 let uploadedCsvSessionId = null;
 
+function safeDiagnostic(error) {
+  const code = typeof error?.code === 'string' && /^[A-Z0-9_-]{1,40}$/u.test(error.code) ? error.code : '';
+  if (code) return code;
+  if (error?.name === 'TypeError') return '连接请求未完成';
+  if (typeof error?.name === 'string' && /^[A-Za-z]{1,32}$/u.test(error.name)) return error.name;
+  return '服务调用未完成';
+}
+
+function dashboardConnectionError(error) {
+  const raw = typeof error?.message === 'string' ? error.message : '';
+  if (/client service requires (?:an )?active session/i.test(raw)) {
+    return '当前还没有活动对话。请先新建或打开一个对话，再点击“重新连接工作台”。';
+  }
+  if (/service.+(?:not found|unavailable)|unknown service/i.test(raw)) {
+    return '工作台连接服务暂不可用。请关闭后重新运行 start.bat；如果仍失败，请联系维护者。';
+  }
+  return '无法读取本机工作台地址。请确认便携包仍在运行，然后点击“重新连接工作台”；仍失败时请把下方排查信息发给维护者。';
+}
+
+function uploadFailureMessage(error) {
+  const raw = typeof error?.message === 'string' ? error.message : '';
+  const text = raw.toLowerCase();
+  if (/only \.csv|csv files? (?:are|is) supported/.test(text)) return '这里只接收 CSV 文件，请重新选择以 .csv 结尾的文件。';
+  if (/uploaded csv is empty|file is empty|empty or is not a text csv/.test(text)) return '文件为空或不是可读取的文本 CSV。请检查文件后重新选择。';
+  if (/limited to 4 mb|4 mb/.test(text)) return '拖放上传上限为 4 MB。较大的 CSV 请复制到工作区，再在提示词中填写相对路径。';
+  if (/exceeds the supported 25 mb/.test(text)) return '转换后的文件超过 25 MB 上限。请缩小文件后再上传。';
+  if (/could not be decoded|selected source encoding|encoding is invalid/.test(text)) return '文件编码与当前选择不匹配。请更换“源文件编码”后重新上传。';
+  if (/active agnes workspace could not be determined|workspace.*could not be determined/.test(text)) return '当前对话没有连接到便携包工作区。请从便携包启动 AGH，打开对话后再上传。';
+  if (/client service requires (?:an )?active session/i.test(raw)) return '当前还没有活动对话。请先新建或打开一个对话，再重新上传 CSV。';
+  if (/enospc/.test(text)) return '电脑磁盘空间不足，文件没有保存。请清理空间后重试。';
+  if (/eacces|eperm/.test(text)) return '没有权限将文件保存到工作区。请确认工作区文件夹可写，再重试。';
+  return `文件读取或保存没有完成。请重新选择 CSV 并重试；仍失败时请把排查信息“${safeDiagnostic(error)}”发给维护者。`;
+}
+
 function AdjudicationPanel({ services, label, sessionId }) {
   const noSessionMessage = '当前没有活动对话。工作台由启动程序在独立网页中打开；如果已关闭，请重新运行 start.bat。';
   const [dashboard, setDashboard] = useState(() => sessionId
@@ -31,7 +65,7 @@ function AdjudicationPanel({ services, label, sessionId }) {
         message: result?.available && url ? '裁决记录会在独立网页中自动刷新。' : (result?.message || '本地工作台尚未启动。请关闭后重新运行 start.bat。'),
       });
     } catch (error) {
-      setDashboard({ loading: false, url: '', message: '读取工作台地址失败：' + String(error?.message ?? '未知错误').slice(0, 160) });
+      setDashboard({ loading: false, url: '', message: dashboardConnectionError(error), diagnostic: safeDiagnostic(error) });
     }
   }
 
@@ -55,6 +89,11 @@ function AdjudicationPanel({ services, label, sessionId }) {
           dashboard.loading ? '正在连接…' : '重新连接工作台')
         : null,
     h('p', { className: 'rea-launcher-status', role: 'status' }, dashboard.message),
+    dashboard.diagnostic
+      ? h('details', { className: 'rea-launcher-diagnostic' },
+        h('summary', null, '排查信息（可复制给维护者）'),
+        h('code', null, dashboard.diagnostic))
+      : null,
   );
 }
 function fileToBase64(file, onProgress, readerRef) {
@@ -303,9 +342,8 @@ function CsvUploadAttachment({ commands, sessionId }) {
           : '会话已切换，读取已停止；文件尚未上传到工作区。');
         return;
       }
-      const message = uploadError && typeof uploadError.message === 'string' ? uploadError.message.slice(0, 240) : '';
       setError(sessionIdRef.current === sourceSessionId
-        ? (message ? '上传失败：' + message : '上传失败，请重试或将 CSV 放入当前工作区。')
+        ? uploadFailureMessage(uploadError)
         : '会话已切换，CSV 上传没有完成。请确认当前对话后重新选择文件。');
     } finally {
       uploadInFlightRef.current = false;

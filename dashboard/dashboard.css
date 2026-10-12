@@ -96,6 +96,9 @@ h1 { margin-bottom: 8px; font-size: clamp(26px, 3vw, 36px); font-weight: 650; le
 .run-updated { color: var(--soft); font-size: 10px; }
 .run-heading h2 { max-width: 770px; margin-bottom: 6px; overflow-wrap: anywhere; font-size: 21px; font-weight: 620; }
 .run-subtitle { margin: 0; color: var(--muted); font-size: 11px; }
+.error-diagnostic { margin-top: 8px; color: var(--soft); font-size: 10px; }
+.error-diagnostic summary { width: fit-content; cursor: pointer; }
+.error-diagnostic p { margin: 5px 0 0; color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
 .progress-card, .surface-card, .decision-card { border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(160deg, rgba(255,255,255,.025), transparent 48%), var(--surface); }
 .progress-card { margin: 0 0 16px; padding: 17px 20px; }
 .progress-card .eyebrow { margin-bottom: 14px; }

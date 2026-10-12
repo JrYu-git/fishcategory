@@ -377,3 +377,6 @@
 .rea-launcher-link:hover:not(:disabled) { filter: brightness(1.06); }
 .rea-launcher-link:disabled { cursor: wait; opacity: .68; }
 .rea-launcher-status { min-height: 1.1em; font-size: .66rem; }
+.rea-launcher-diagnostic { color: var(--rea-muted); font-size: .62rem; }
+.rea-launcher-diagnostic summary { width: fit-content; cursor: pointer; }
+.rea-launcher-diagnostic code { display: inline-block; margin-top: .35rem; color: var(--rea-muted); overflow-wrap: anywhere; }

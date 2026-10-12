@@ -167,8 +167,47 @@ async function getJson(url, signal) {
   const response = await fetch(url, { cache: 'no-store', credentials: 'same-origin', signal });
   let value;
   try { value = await response.json(); } catch { value = null; }
-  if (!response.ok) throw new Error(value?.error || `请求失败（${response.status}）`);
+  if (!response.ok) {
+    const error = new Error(value?.error || `请求失败（${response.status}）`);
+    error.statusCode = response.status;
+    throw error;
+  }
   return value;
+}
+
+function errorDiagnostic(error) {
+  if (Number.isInteger(error?.statusCode) && error.statusCode >= 100 && error.statusCode <= 599) return `HTTP ${error.statusCode}`;
+  if (typeof error?.code === 'string' && /^[A-Z0-9_-]{1,40}$/u.test(error.code)) return error.code;
+  if (error?.name === 'TypeError') return '网络连接未完成';
+  return '本机请求未完成';
+}
+
+function dashboardErrorMessage(error, context) {
+  const status = error?.statusCode;
+  if (status === 403) return '页面请求未通过本机校验。请从 start.bat 打开的工作台页面访问，然后刷新。';
+  if (status === 404 && context === 'run') return '没有找到这条运行记录。它可能已被清理，请从左侧选择其他记录。';
+  if (status === 400) return '请求信息不完整或已失效。请刷新工作台，再从左侧重新选择记录。';
+  if (status >= 500) return context === 'list'
+    ? '本机工作台暂时读不到运行记录。请确认启动窗口仍在运行，再点刷新；仍失败时请把排查信息发给维护者。'
+    : '本机工作台暂时读不到这条记录。请点“刷新结果”；仍失败时请把排查信息发给维护者。';
+  if (error?.name === 'TypeError') return '无法连接本机工作台。请确认启动窗口没有关闭，然后点刷新。';
+  return context === 'list'
+    ? '读取运行记录时遇到问题。请点刷新；仍失败时请把排查信息发给维护者。'
+    : '暂时无法读取这条记录。请刷新工作台，或从左侧重新选择记录。';
+}
+
+function showErrorDiagnostic(error) {
+  const details = byId('error-diagnostic');
+  if (!details) return;
+  byId('error-diagnostic-text').textContent = errorDiagnostic(error);
+  details.hidden = false;
+}
+
+function clearErrorDiagnostic() {
+  const details = byId('error-diagnostic');
+  if (!details) return;
+  details.hidden = true;
+  byId('error-diagnostic-text').textContent = '';
 }
 
 function runStateLabel(state) { return stateLabels[state] || state || '未知状态'; }
@@ -221,7 +260,8 @@ async function loadRuns({ append = false } = {}) {
       renderRunList();
     }
   } catch (error) {
-    status.textContent = `读取运行记录失败：${String(error?.message || '未知错误').slice(0, 180)}`;
+    status.textContent = dashboardErrorMessage(error, 'list');
+    status.textContent += `（排查信息：${errorDiagnostic(error)}）`;
   } finally {
     listBusy = false;
     byId('load-more').disabled = false;
@@ -246,6 +286,7 @@ async function selectRun(runId, { updateUrl: shouldUpdateUrl = true } = {}) {
   byId('run-title').textContent = '正在读取裁决记录…';
   byId('run-subtitle').textContent = runId;
   byId('state-chip').textContent = '读取中';
+  clearErrorDiagnostic();
   if (snapshotController) snapshotController.abort();
   snapshotController = new AbortController();
   try {
@@ -258,8 +299,9 @@ async function selectRun(runId, { updateUrl: shouldUpdateUrl = true } = {}) {
     if (selectedRunId !== runId) return;
     byId('live-state').classList.add('has-error');
     byId('run-title').textContent = '暂时无法读取这条运行记录';
-    byId('run-subtitle').textContent = String(error?.message || '请稍后刷新。').slice(0, 200);
+    byId('run-subtitle').textContent = dashboardErrorMessage(error, 'run');
     byId('state-chip').textContent = '读取失败';
+    showErrorDiagnostic(error);
   }
 }
 
@@ -277,6 +319,7 @@ function renderSnapshot(snapshot) {
   byId('run-subtitle').textContent = meta.join(' · ');
   byId('run-updated').textContent = run?.updated_at ? `最近更新 ${safeDate(run.updated_at)}` : '';
   byId('live-state').classList.remove('has-error');
+  clearErrorDiagnostic();
   byId('copy-run-id').dataset.runId = snapshot?.run_id || '';
   byId('export-report').disabled = !analysis;
   renderProgress(snapshot);
