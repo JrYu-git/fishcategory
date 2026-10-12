@@ -81,8 +81,8 @@ node .\packages\cli\dist\local\agnes.mjs serve
    或直接选择该目录。
 3. 点击 **Inspect**：
    - 确认 package ID：`ext:research-evidence-agent/evidence-adjudication`
-   - 确认 version：`0.3.2`
-   - 确认 4 个工具（`profile_data`、`save_analysis_request`、`run_stats`、`save_verdict`）+ 1 个 Skill + 1 个 Web 面板 + 1 个 service 的 capability 列表。
+   - 确认 Skill version：`0.4.0`
+   - 确认 5 个工具（`profile_data`、`list_recent_runs`、`save_analysis_request`、`run_stats`、`save_verdict`）+ 1 个 Skill + 1 个 Web 面板 + 1 个 service 的 capability 列表。
    - 确认 content hash（capabilityHash）无异常。
 4. 无 blocker 后，AGH 会自动完成 install + trust。
 5. 回到 **Settings → Plugins → Installed**，找到 `ext:research-evidence-agent/evidence-adjudication`，把开关打开（Enable）。
@@ -166,7 +166,7 @@ Web 端 → 新建任务 → 把工作目录设为：
 
 - [ ] `package inspect` 无 blocker，integrity + capabilityHash 已记录
 - [ ] `package status` 显示 desired=enabled, actual=enabled
-- [ ] Web 会话能触发 Agent 调用 4 个工具（工具记录里能看到 `profile_data` / `save_analysis_request` / `run_stats` / `save_verdict` 的入参和出参）
+- [ ] Web 会话能触发 Agent 调用 5 个工具（工具记录里能看到 `profile_data` / `list_recent_runs` / `save_analysis_request` / `run_stats` / `save_verdict` 的入参和出参）
 - [ ] Agent 在统计前**确实询问了用户 δ 值**（Skill 指引起效的证据）
 - [ ] `save_verdict` 的机械守卫能拒绝错误的 category（可故意让 Agent 给错误档位，看是否被拒）
 - [ ] Web 面板能按 run_id 读回三段快照

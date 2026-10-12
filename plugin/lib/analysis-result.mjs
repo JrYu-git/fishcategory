@@ -7,7 +7,8 @@ const REQUIRED_FIELDS = [
   'non_numeric_after', 'notes', 'run_id', 'file_name', 'file_sha256', 'analysis_request', 'analyzed_at',
   'excluded_record_count', 'exclusion_log_file', 'exclusion_log_sha256', 'provenance',
 ];
-const ALLOWED_FIELDS = new Set(REQUIRED_FIELDS);
+const OPTIONAL_FIELDS = ['input_source'];
+const ALLOWED_FIELDS = new Set([...REQUIRED_FIELDS, ...OPTIONAL_FIELDS]);
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 const integer = (value) => Number.isSafeInteger(value) && value >= 0;
 const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right);
@@ -41,6 +42,7 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
     invalid('software_versions must contain exactly python, numpy, pandas, and scipy strings.');
   }
   if (!Array.isArray(result.notes) || result.notes.some((note) => typeof note !== 'string')) invalid('notes must be an array of strings.');
+  if (Object.prototype.hasOwnProperty.call(result, 'input_source') && !['workspace_csv', 'archived_snapshot'].includes(result.input_source)) invalid('input_source is unsupported.');
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(result.run_id)) invalid('run_id is not a UUID.');
   if (!/^[0-9a-f]{64}$/u.test(result.file_sha256)) invalid('file_sha256 is not a SHA-256 digest.');
   if (!Number.isFinite(Date.parse(result.analyzed_at))) invalid('analyzed_at is not a valid date-time.');

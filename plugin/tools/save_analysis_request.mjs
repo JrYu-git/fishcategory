@@ -1,7 +1,13 @@
+import { lstat, readFile } from 'node:fs/promises';
+import path from 'node:path';
 import {
   RUN_ID_PATTERN,
   readJsonArtifact,
   resolveRunDirectory,
+  resolveWorkspaceCsv,
+  readUtf8File,
+  sha256,
+  writeBytesArtifact,
   writeJsonArtifact,
 } from '../lib/workspace.mjs';
 
@@ -20,6 +26,72 @@ function validateArgs(args) {
   if (typeof args.alpha !== 'number' || !Number.isFinite(args.alpha) || args.alpha <= 0 || args.alpha >= 1) {
     throw new Error('alpha must be a number greater than 0 and less than 1.');
   }
+  if (typeof args.archive_input_snapshot !== 'boolean') throw new Error('archive_input_snapshot must be true or false; true requires explicit user consent to retain the CSV.');
+  const suitability = args.study_suitability;
+  if (!suitability || typeof suitability !== 'object' || Array.isArray(suitability)) throw new Error('study_suitability must contain the user-confirmed analysis assumptions.');
+  if (suitability.outcome_type !== 'continuous') throw new Error('This workflow supports continuous numeric outcomes only. Choose a method designed for binary, ordinal, count, or categorical outcomes.');
+  if (typeof suitability.experimental_unit !== 'string' || suitability.experimental_unit.trim() === '') throw new Error('study_suitability.experimental_unit must name the experimental unit.');
+  for (const field of ['independent_units_confirmed', 'no_unmodeled_clustering_confirmed', 'no_additional_repeated_measures_confirmed']) {
+    if (suitability[field] !== true) throw new Error(`The t-test suitability gate requires explicit confirmation that ${field} is true. If this assumption is false or unknown, stop and choose a model that represents the study design.`);
+  }
+}
+
+async function ensureInputSnapshot(run, request, workspaceRoot) {
+  let metadata = await readOptionalArtifact(run.runDirectory, 'input-snapshot.json');
+  let bytes = await (async () => {
+    try {
+      const snapshotPath = path.join(run.runDirectory, 'input-snapshot.csv');
+      if (!(await lstat(snapshotPath)).isFile()) throw new Error('The existing input snapshot is not a regular file.');
+      return await readFile(snapshotPath);
+    } catch (error) {
+      if (error?.code === 'ENOENT') return null;
+      throw error;
+    }
+  })();
+  if (metadata && (metadata.run_id !== request.run_id || metadata.file_sha256 !== request.file_sha256)) {
+    throw new Error('An existing input snapshot does not match this run and will not be replaced. Profile the CSV again to create a new run.');
+  }
+  if (bytes && sha256(bytes) !== request.file_sha256) {
+    throw new Error('An existing input snapshot failed its SHA-256 check and will not be replaced. Profile the CSV again to create a new run.');
+  }
+
+  let fileName = metadata?.file_name;
+  if (!bytes) {
+    const file = await resolveWorkspaceCsv(request.file_path, workspaceRoot);
+    const source = await readUtf8File(file.absolutePath);
+    if (sha256(source.bytes) !== request.file_sha256) throw new Error('The CSV changed after profiling. Create a new data profile before archiving it.');
+    fileName = file.fileName;
+    try {
+      await writeBytesArtifact(run.runDirectory, 'input-snapshot.csv', source.bytes);
+      bytes = source.bytes;
+    } catch (error) {
+      if (!String(error?.message ?? '').includes('already exists')) throw error;
+      bytes = await readFile(path.join(run.runDirectory, 'input-snapshot.csv'));
+      if (sha256(bytes) !== request.file_sha256) throw new Error('A concurrent input snapshot did not match this run and will not be used.');
+    }
+  }
+  if (metadata && (metadata.file_size_bytes !== bytes.length || metadata.workspace_relative_path !== request.file_path)) {
+    throw new Error('The archived CSV metadata does not match this run and will not be used. Profile the CSV again to create a new run.');
+  }
+  const newMetadata = {
+    run_id: request.run_id,
+    file_name: fileName || request.file_path.split(/[\\/]/u).pop(),
+    workspace_relative_path: request.file_path,
+    file_size_bytes: bytes.length,
+    file_sha256: request.file_sha256,
+    archived_at: new Date().toISOString(),
+  };
+  if (!metadata) {
+    try {
+      await writeJsonArtifact(run.runDirectory, 'input-snapshot.json', newMetadata);
+      metadata = newMetadata;
+    } catch (error) {
+      if (!String(error?.message ?? '').includes('already exists')) throw error;
+      metadata = await readJsonArtifact(run.runDirectory, 'input-snapshot.json');
+      if (metadata.run_id !== request.run_id || metadata.file_sha256 !== request.file_sha256) throw new Error('A concurrent input snapshot record did not match this run.');
+    }
+  }
+  return metadata;
 }
 
 function sameRequest(left, right) {
@@ -65,6 +137,14 @@ export async function saveAnalysisRequest(args, { workspaceRoot } = {}) {
     threshold_predeclared: args.threshold_predeclared,
     allow_incomplete_cases: args.allow_incomplete_cases,
     alpha: args.alpha,
+    study_suitability: {
+      outcome_type: args.study_suitability.outcome_type,
+      experimental_unit: args.study_suitability.experimental_unit.trim(),
+      independent_units_confirmed: args.study_suitability.independent_units_confirmed,
+      no_unmodeled_clustering_confirmed: args.study_suitability.no_unmodeled_clustering_confirmed,
+      no_additional_repeated_measures_confirmed: args.study_suitability.no_additional_repeated_measures_confirmed,
+    },
+    archive_input_snapshot: args.archive_input_snapshot,
     warnings: args.threshold_predeclared ? [] : ['The practical improvement threshold was not declared before results were viewed; interpret threshold-based evidence cautiously.'],
     saved_at: new Date().toISOString(),
   };
@@ -75,9 +155,11 @@ export async function saveAnalysisRequest(args, { workspaceRoot } = {}) {
     if (!sameRequest(existing, comparable)) {
       throw new Error('A different analysis request is already saved for this run. Profile the data again to start a new run with a revised plan.');
     }
+    if (existing.archive_input_snapshot) await ensureInputSnapshot(run, existing, workspaceRoot);
     return { ...existing, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis-request.json`, reused_saved_request: true };
   }
 
+  if (request.archive_input_snapshot) await ensureInputSnapshot(run, request, workspaceRoot);
   await writeJsonArtifact(run.runDirectory, 'analysis-request.json', request);
   return { ...request, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis-request.json`, reused_saved_request: false };
 }

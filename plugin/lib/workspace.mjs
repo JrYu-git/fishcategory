@@ -129,7 +129,7 @@ export async function resolveWorkspaceCsv(filePath, workspaceRoot) {
     canonicalPath = await realpath(unresolvedPath);
   } catch (error) {
     if (error?.code === 'ENOENT') {
-      throw new Error(`CSV file was not found: "${filePath}". Put it inside the workspace and pass a workspace-relative path, such as "examples/study.csv".`);
+      throw Object.assign(new Error(`CSV file was not found: "${filePath}". Put it inside the workspace and pass a workspace-relative path, such as "examples/study.csv".`), { code: 'CSV_NOT_FOUND' });
     }
     throw error;
   }
@@ -245,6 +245,32 @@ export async function writeJsonArtifact(runDirectory, fileName, value) {
       try { await handle.close(); } catch {}
     }
     // Cleanup must not turn a successfully published artifact into a reported failure.
+    try { await unlink(temporary); } catch {}
+  }
+}
+
+export async function writeBytesArtifact(runDirectory, fileName, bytes) {
+  if (typeof fileName !== 'string' || fileName === '' || path.basename(fileName) !== fileName || fileName === '.' || fileName === '..') {
+    throw new TypeError('Artifact file name must be a single safe path component.');
+  }
+  if (!Buffer.isBuffer(bytes)) throw new TypeError('Binary artifact content must be a Buffer.');
+  const destination = path.join(runDirectory, fileName);
+  const temporary = path.join(runDirectory, `.${fileName}.${randomUUID()}.tmp`);
+  let handle;
+  try {
+    handle = await open(temporary, 'wx', 0o600);
+    await handle.writeFile(bytes);
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    await link(temporary, destination);
+  } catch (error) {
+    if (error?.code === 'EEXIST') throw new Error(`Artifact ${fileName} already exists and will not be overwritten.`);
+    throw error;
+  } finally {
+    if (handle) {
+      try { await handle.close(); } catch {}
+    }
     try { await unlink(temporary); } catch {}
   }
 }

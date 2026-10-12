@@ -39,6 +39,7 @@
     "run_id",
     "file_name",
     "file_sha256",
+    "input_source",
     "analysis_request",
     "analyzed_at",
     "excluded_record_count",
@@ -249,6 +250,9 @@
     "file_sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "input_source": {
+      "enum": ["workspace_csv", "archived_snapshot"]
     },
     "analysis_request": {
       "$ref": "analysis-request.schema.json"

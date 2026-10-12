@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { profileData } from './tools/profile_data.mjs';
+import { listRecentRuns } from './tools/list_recent_runs.mjs';
 import { saveAnalysisRequest } from './tools/save_analysis_request.mjs';
 import { runStats } from './tools/run_stats.mjs';
 import { saveVerdict } from './tools/save_verdict.mjs';
@@ -65,6 +66,14 @@ const analysisRequestParameters = object({
   threshold_predeclared: boolean('Whether the threshold was fixed before results were viewed.'),
   allow_incomplete_cases: boolean('True only after the user explicitly agrees that incomplete observations may be excluded.'),
   alpha: number('Two-sided test alpha; default to 0.05 unless the user specified another value.', { exclusiveMinimum: 0, exclusiveMaximum: 1 }),
+  study_suitability: object({
+    outcome_type: string('User-confirmed scale of the primary outcome. This workflow supports continuous numeric outcomes only.', { enum: ['continuous'] }),
+    experimental_unit: string('User-confirmed independent experimental unit, such as participant, clinic, or classroom.', { maxLength: 256 }),
+    independent_units_confirmed: boolean('True only when the independent units required by the selected paired or independent t-test are plausibly independent.'),
+    no_unmodeled_clustering_confirmed: boolean('True only when no unmodeled cluster structure (for example, students nested in classrooms) affects the measurements.'),
+    no_additional_repeated_measures_confirmed: boolean('True only when the CSV does not contain additional repeated measurements beyond the selected two conditions/time points.'),
+  }),
+  archive_input_snapshot: boolean('True only when the user explicitly agrees to retain an exact copy of this CSV in the local run artifacts for later recovery and reproducibility. Default false.'),
 });
 
 const runParameters = object({
@@ -199,7 +208,7 @@ const SERVICE_SCHEMA = {
     type: 'object',
     properties: {
       run_id: { type: 'string' },
-      state: { enum: ['not_found', 'incomplete', 'profiled', 'planned', 'analyzed', 'complete'] },
+      state: { enum: ['not_found', 'incomplete', 'invalid_artifact', 'profiled', 'planned', 'analyzed', 'complete'] },
       profile: {
         anyOf: [
           { type: 'null' },
@@ -242,8 +251,26 @@ const SERVICE_SCHEMA = {
               threshold_predeclared: { type: 'boolean' },
               allow_incomplete_cases: { type: 'boolean' },
               alpha: { type: 'number' },
+              study_suitability: {
+                anyOf: [
+                  { type: 'null' },
+                  {
+                    type: 'object',
+                    properties: {
+                      outcome_type: { type: 'string' },
+                      experimental_unit: { type: 'string' },
+                      independent_units_confirmed: { type: 'boolean' },
+                      no_unmodeled_clustering_confirmed: { type: 'boolean' },
+                      no_additional_repeated_measures_confirmed: { type: 'boolean' },
+                    },
+                    required: ['outcome_type', 'experimental_unit', 'independent_units_confirmed', 'no_unmodeled_clustering_confirmed', 'no_additional_repeated_measures_confirmed'],
+                    additionalProperties: false,
+                  },
+                ],
+              },
+              archive_input_snapshot: { type: 'boolean' },
             },
-            required: ['outcome_name', 'outcome_unit', 'meaningful_improvement_threshold', 'improvement_direction', 'threshold_predeclared', 'allow_incomplete_cases', 'alpha'],
+            required: ['outcome_name', 'outcome_unit', 'meaningful_improvement_threshold', 'improvement_direction', 'threshold_predeclared', 'allow_incomplete_cases', 'alpha', 'study_suitability', 'archive_input_snapshot'],
             additionalProperties: false,
           },
         ],
@@ -260,6 +287,7 @@ const SERVICE_SCHEMA = {
               after_column: { type: 'string' },
               file_name: { type: 'string' },
               file_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+              input_source: { enum: ['workspace_csv', 'archived_snapshot'] },
               mean_before: { type: 'number' },
               mean_after: { type: 'number' },
               mean_difference_after_minus_before: { type: 'number' },
@@ -312,7 +340,7 @@ const SERVICE_SCHEMA = {
                 additionalProperties: false,
               },
             },
-            required: ['design', 'method_id', 'before_column', 'after_column', 'file_name', 'file_sha256', 'mean_before', 'mean_after', 'mean_difference_after_minus_before', 'mean_difference_ci', 'confidence_level', 'statistic', 'degrees_of_freedom', 'p_value', 'effect_size_name', 'effect_size', 'alpha', 'n_rows', 'n_before', 'n_after', 'n_complete_pairs', 'missing_before', 'missing_after', 'dropped_incomplete_pairs', 'dropped_before', 'dropped_after', 'excluded_record_count', 'exclusion_log_artifact', 'exclusion_log_sha256', 'exclusion_preview', 'notes', 'provenance'],
+            required: ['design', 'method_id', 'before_column', 'after_column', 'file_name', 'file_sha256', 'input_source', 'mean_before', 'mean_after', 'mean_difference_after_minus_before', 'mean_difference_ci', 'confidence_level', 'statistic', 'degrees_of_freedom', 'p_value', 'effect_size_name', 'effect_size', 'alpha', 'n_rows', 'n_before', 'n_after', 'n_complete_pairs', 'missing_before', 'missing_after', 'dropped_incomplete_pairs', 'dropped_before', 'dropped_after', 'excluded_record_count', 'exclusion_log_artifact', 'exclusion_log_sha256', 'exclusion_preview', 'notes', 'provenance'],
             additionalProperties: false,
           },
         ],
@@ -384,8 +412,18 @@ export const researchEvidenceAgent = {
     });
 
     agnes.registerTool({
+      name: 'list_recent_runs',
+      description: 'Recover run IDs from the latest saved analysis artifacts in the active workspace when a previous tool result was lost. Returns at most 10 run summaries and does not read CSV contents.',
+      parameters: object({}),
+      meta: toolMeta('never'),
+      async execute(args) {
+        return executeTool('list_recent_runs', () => listRecentRuns(args, { workspaceRoot: agnes.ctx.info.cwd }));
+      },
+    });
+
+    agnes.registerTool({
       name: 'save_analysis_request',
-      description: 'Record the user-confirmed outcome, practical threshold, missing-case policy, and test alpha. Call only with the exact UUID returned by a successful profile_data result.',
+      description: 'Record the user-confirmed outcome, practical threshold, missing-case policy, study suitability checks, and test alpha. CSV archival is opt-in and requires explicit user consent. Call only with the exact UUID returned by a successful profile_data result.',
       parameters: analysisRequestParameters,
       meta: toolMeta('idempotent'),
       async execute(args) {

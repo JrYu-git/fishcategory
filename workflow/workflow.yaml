@@ -11,11 +11,13 @@ artifacts:
     - analysis-request.json
     - analysis.json
     - verdict.json
+    - input-snapshot.csv (only after explicit user consent)
+    - input-snapshot.json (only after explicit user consent)
   browser_panel: read_only_services_query
 stages:
   - id: clarify
     owner: coordinator-agent
-    purpose: 确认比较指标、改善方向、研究设计、配对依据、实际意义阈值、预先确定状态、缺失处理和 alpha。
+    purpose: 确认比较指标、改善方向、研究设计适用性、配对依据、实际意义阈值、预先确定状态、缺失处理、CSV 留存选择和 alpha。
     requires:
       - before_and_after_columns
       - study_design
@@ -26,6 +28,11 @@ stages:
       - missing_value_handling
       - alpha
       - pairing_key_or_user_confirmed_row_order_for_paired_data
+      - continuous_outcome_and_experimental_unit
+      - independent_units_confirmed
+      - no_unmodeled_clustering_confirmed
+      - no_additional_repeated_measures_confirmed
+      - explicit_csv_snapshot_retention_choice
     on_missing: ask_user
     output: confirmed_analysis_plan
   - id: profile
@@ -36,16 +43,20 @@ stages:
       - input-summary.json
       - data-profile.json
     on_data_quality_issues: pause_and_explain
+  - id: recover_lost_tool_result
+    owner: list_recent_runs
+    purpose: 当工具派发后结果未知时，列出最近已落盘运行供唯一匹配恢复。
+    on_ambiguous_match: ask_user_or_reprofile
   - id: record_request
     owner: save_analysis_request
-    purpose: 保存用户确认的研究指标、实际意义标准、缺失观测政策和显著性水平。
+    purpose: 保存用户确认的研究指标、实际意义标准、研究设计适用性、缺失观测政策、CSV 副本留存选择和显著性水平。
     input:
       - confirmed_analysis_plan
       - data-profile.json
     output: analysis-request.json
   - id: stats
     owner: run_stats
-    purpose: 按已记录请求和原始文件哈希运行配对 t 或 Welch 独立样本 t。
+    purpose: 按已记录请求和原始文件哈希运行配对 t 或 Welch 独立样本 t；仅在用户同意归档且原文件不存在时使用校验过的输入副本。
     input:
       - input-summary.json
       - data-profile.json

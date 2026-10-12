@@ -47,6 +47,8 @@ function projectRequest(request) {
     threshold_predeclared: request.threshold_predeclared,
     allow_incomplete_cases: request.allow_incomplete_cases,
     alpha: request.alpha,
+    study_suitability: request.study_suitability ?? null,
+    archive_input_snapshot: request.archive_input_snapshot ?? false,
   };
 }
 
@@ -60,6 +62,7 @@ async function projectAnalysis(analysis, runDirectory, relativeDirectory) {
     after_column: analysis.after_column,
     file_name: analysis.file_name,
     file_sha256: analysis.file_sha256,
+    input_source: analysis.input_source ?? 'workspace_csv',
     mean_before: analysis.mean_before,
     mean_after: analysis.mean_after,
     mean_difference_after_minus_before: analysis.mean_difference_after_minus_before,

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { lstat, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import {
@@ -78,6 +79,29 @@ function parseToolJson(text) {
   }
 }
 
+async function readArchivedInput(run, inputSummary) {
+  const metadata = await readJsonArtifact(run.runDirectory, 'input-snapshot.json');
+  const snapshotPath = resolve(run.runDirectory, 'input-snapshot.csv');
+  if (!(await lstat(snapshotPath)).isFile()) throw new Error('The archived CSV snapshot is not a regular file. Do not use this copy; profile the source CSV again.');
+  const bytes = await readFile(snapshotPath);
+  if (
+    metadata.run_id !== inputSummary.run_id ||
+    metadata.file_sha256 !== inputSummary.file_sha256 ||
+    metadata.file_size_bytes !== bytes.length ||
+    metadata.workspace_relative_path !== inputSummary.workspace_relative_path ||
+    sha256(bytes) !== inputSummary.file_sha256
+  ) {
+    throw new Error('The archived CSV snapshot failed its run ID or SHA-256 check. Do not use this copy; profile the source CSV again.');
+  }
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('The archived CSV snapshot is not valid UTF-8 text. Do not use this copy; profile the source CSV again.');
+  }
+  return { bytes, text };
+}
+
 function sameRequest(left, right) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
@@ -126,8 +150,17 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     return { ...existing, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: true, source_file_reverified: false };
   }
 
-  const file = await resolveWorkspaceCsv(request.file_path, run.root);
-  const { bytes, text } = await readUtf8File(file.absolutePath);
+  let bytes;
+  let text;
+  let inputSource = 'workspace_csv';
+  try {
+    const file = await resolveWorkspaceCsv(request.file_path, run.root);
+    ({ bytes, text } = await readUtf8File(file.absolutePath));
+  } catch (error) {
+    if (error?.code !== 'CSV_NOT_FOUND' || !request.archive_input_snapshot) throw error;
+    ({ bytes, text } = await readArchivedInput(run, inputSummary));
+    inputSource = 'archived_snapshot';
+  }
   const currentHash = sha256(bytes);
   if (currentHash !== inputSummary.file_sha256) {
     throw new Error('The CSV changed after profiling. Create a new data profile before running statistics.');
@@ -192,6 +225,7 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     run_id: args.run_id,
     file_name: inputSummary.file_name,
     file_sha256: currentHash,
+    input_source: inputSource,
     analysis_request: request,
     analyzed_at: new Date().toISOString(),
     excluded_record_count: exclusionArtifact.excludedRecordCount,
