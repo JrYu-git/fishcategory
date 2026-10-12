@@ -197,6 +197,7 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     '--design', request.design,
     '--data-layout', request.data_layout ?? 'wide',
     '--alpha', String(request.alpha),
+    '--outcome-type', request.study_suitability?.outcome_type ?? 'continuous',
   ];
   if (request.data_layout === 'long') {
     parameters.push(`--group-column=${request.group_column}`, `--value-column=${request.value_column}`);

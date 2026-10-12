@@ -32,8 +32,9 @@ function validateArgs(args) {
 function checkMechanicalRule(category, analysis, request) {
   const interval = analysis.mean_difference_ci;
   const [lower, upper] = Array.isArray(interval) && interval.length === 2 ? interval : [null, null];
+  const binaryRiskDifference = analysis.method_id === 'fisher_exact_risk_difference_newcombe_v1';
   const degenerateResult =
-    !Number.isFinite(analysis.statistic) ||
+    (!binaryRiskDifference && !Number.isFinite(analysis.statistic)) ||
     !Number.isFinite(analysis.p_value) ||
     !Number.isFinite(analysis.effect_size) ||
     !Number.isFinite(lower) ||
@@ -87,7 +88,7 @@ export async function saveVerdict(args, { workspaceRoot } = {}) {
   const estimate = analysis.mean_difference_after_minus_before;
   const effectDirection = estimate > 0 ? 'increase' : estimate < 0 ? 'decrease' : 'no_change';
   const meaningfulWorseningSupported = Number.isFinite(lower) && Number.isFinite(upper) && lower < upper &&
-    Number.isFinite(analysis.statistic) && Number.isFinite(analysis.p_value) &&
+    (Number.isFinite(analysis.statistic) || analysis.method_id === 'fisher_exact_risk_difference_newcombe_v1') && Number.isFinite(analysis.p_value) &&
     (request.improvement_direction === 'increase'
       ? upper < -request.meaningful_improvement_threshold
       : lower > request.meaningful_improvement_threshold);

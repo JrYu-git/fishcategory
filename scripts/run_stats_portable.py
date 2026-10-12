@@ -8,6 +8,7 @@ import json
 import math
 import os
 import sys
+from statistics import NormalDist
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -199,6 +200,61 @@ def welch_group_analysis(group_values, missing_counts, labels, reference, compar
     }
 
 
+def log_choose(n, k):
+    if k < 0 or k > n:
+        return float("-inf")
+    return math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
+
+
+def fisher_exact_two_sided(success_reference, n_reference, success_comparison, n_comparison):
+    total_n = n_reference + n_comparison
+    total_success = success_reference + success_comparison
+    observed = success_comparison
+    minimum = max(0, n_comparison - (total_n - total_success))
+    maximum = min(n_comparison, total_success)
+    denominator = log_choose(total_n, n_comparison)
+    log_probabilities = [
+        log_choose(total_success, value)
+        + log_choose(total_n - total_success, n_comparison - value)
+        - denominator
+        for value in range(minimum, maximum + 1)
+    ]
+    observed_log_probability = log_probabilities[observed - minimum]
+    selected = [value for value in log_probabilities if value <= observed_log_probability + 1e-12]
+
+    def log_sum_exp(values):
+        pivot = max(values)
+        return pivot + math.log(math.fsum(math.exp(value - pivot) for value in values))
+
+    return min(1.0, max(0.0, math.exp(log_sum_exp(selected) - log_sum_exp(log_probabilities))))
+
+
+def wilson_interval(successes, n, alpha):
+    proportion = successes / n
+    z = NormalDist().inv_cdf(1.0 - alpha / 2.0)
+    z2 = z * z
+    denominator = 1.0 + z2 / n
+    center = (proportion + z2 / (2.0 * n)) / denominator
+    half_width = z * math.sqrt(proportion * (1.0 - proportion) / n + z2 / (4.0 * n * n)) / denominator
+    return max(0.0, center - half_width), min(1.0, center + half_width)
+
+
+def newcombe_risk_difference(reference, comparison, alpha):
+    n_reference, n_comparison = len(reference), len(comparison)
+    events_reference = int(math.fsum(reference))
+    events_comparison = int(math.fsum(comparison))
+    proportion_reference = events_reference / n_reference
+    proportion_comparison = events_comparison / n_comparison
+    difference = proportion_comparison - proportion_reference
+    low_reference, high_reference = wilson_interval(events_reference, n_reference, alpha)
+    low_comparison, high_comparison = wilson_interval(events_comparison, n_comparison, alpha)
+    lower = difference - math.sqrt((proportion_reference - low_reference) ** 2 + (high_comparison - proportion_comparison) ** 2)
+    upper = difference + math.sqrt((high_reference - proportion_reference) ** 2 + (proportion_comparison - low_comparison) ** 2)
+    interval = [max(-1.0, lower), min(1.0, upper)]
+    p_value = fisher_exact_two_sided(events_reference, n_reference, events_comparison, n_comparison)
+    return proportion_reference, proportion_comparison, difference, interval, p_value
+
+
 def read_frame(source):
     if source == "-":
         text = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8-sig", newline="")
@@ -295,6 +351,12 @@ def run(args):
         raise ValueError(f'Column "{args.after}" was not found.')
     if args.before == args.after:
         raise ValueError("Before and after columns must be different.")
+    if args.outcome_type == "binary" and args.design != "independent":
+        raise ValueError("Binary outcomes currently require two independent groups; paired binary data require a dedicated McNemar analysis and are not supported.")
+    if args.outcome_type == "binary" and args.missing_sensitivity_policy != "none":
+        raise ValueError("Binary outcomes do not support continuous-scale missing-data sensitivity bounds.")
+    if args.outcome_type == "binary" and args.outcome_min is not None:
+        raise ValueError("Binary outcomes do not accept continuous-scale outcome bounds.")
     pairing_basis = "not_applicable"
     if args.design == "paired":
         pairing_basis = validate_pairing(headers, rows, args.pairing_key, args.row_order_confirmed)
@@ -327,6 +389,8 @@ def run(args):
                 values, missing = parse_numeric_column(group_rows[label], value_index, args.value_column)
                 group_value_sets[label] = [value for value in values if value is not None]
                 group_missing_counts[label] = sum(missing)
+            if args.outcome_type == "binary":
+                raise ValueError("Binary outcomes currently support exactly two independent groups; multi-group binary analysis is not supported.")
         before_values, missing_before_mask = parse_numeric_column(group_rows[args.before], value_index, args.value_column)
         after_values, missing_after_mask = parse_numeric_column(group_rows[args.after], value_index, args.value_column)
     else:
@@ -399,29 +463,42 @@ def run(args):
         n_before, n_after = len(before), len(after)
         if n_before < 2 or n_after < 2:
             raise ValueError("At least two numeric observations in each independent group are required.")
-        mean_before, mean_after = mean(before), mean(after)
-        mean_difference = mean_after - mean_before
-        var_before, var_after = sample_variance(before), sample_variance(after)
-        variance_of_difference = var_before / n_before + var_after / n_after
-        se = math.sqrt(variance_of_difference)
-        denominator = (var_before / n_before) ** 2 / (n_before - 1) + (var_after / n_after) ** 2 / (n_after - 1)
-        degrees_of_freedom = variance_of_difference ** 2 / denominator if denominator > 0.0 else float(n_before + n_after - 2)
-        pooled_sd = math.sqrt(((n_before - 1) * var_before + (n_after - 1) * var_after) / (n_before + n_after - 2))
-        effect_name = "cohens_d"
-        effect_size = mean_difference / pooled_sd if pooled_sd > 0.0 else None
-        test_name = "welch_independent_t_test"
-        method_id = "welch_t_test_mean_difference_v1"
-        if se == 0.0:
-            statistic = 0.0 if mean_difference == 0.0 else None
-            p_value = 1.0 if mean_difference == 0.0 else 0.0
-            ci_lower = ci_upper = mean_difference
-            constant_difference = True
-        else:
-            statistic = mean_difference / se
-            p_value = student_t_two_sided_p(statistic, degrees_of_freedom)
-            critical = student_t_ppf(1.0 - args.alpha / 2.0, degrees_of_freedom)
-            ci_lower, ci_upper = mean_difference - critical * se, mean_difference + critical * se
+        if args.outcome_type == "binary":
+            if any(float(value) not in (0.0, 1.0) for value in before + after):
+                raise ValueError("Binary outcome values must be coded exactly 0 (event absent) or 1 (event present); recode the CSV before analysis.")
+            mean_before, mean_after, mean_difference, binary_ci, p_value = newcombe_risk_difference(before, after, args.alpha)
+            ci_lower, ci_upper = binary_ci
+            statistic = None
+            degrees_of_freedom = None
+            effect_name = "risk_difference"
+            effect_size = mean_difference
+            test_name = "fisher_exact_test"
+            method_id = "fisher_exact_risk_difference_newcombe_v1"
             constant_difference = False
+        else:
+            mean_before, mean_after = mean(before), mean(after)
+            mean_difference = mean_after - mean_before
+            var_before, var_after = sample_variance(before), sample_variance(after)
+            variance_of_difference = var_before / n_before + var_after / n_after
+            se = math.sqrt(variance_of_difference)
+            denominator = (var_before / n_before) ** 2 / (n_before - 1) + (var_after / n_after) ** 2 / (n_after - 1)
+            degrees_of_freedom = variance_of_difference ** 2 / denominator if denominator > 0.0 else float(n_before + n_after - 2)
+            pooled_sd = math.sqrt(((n_before - 1) * var_before + (n_after - 1) * var_after) / (n_before + n_after - 2))
+            effect_name = "cohens_d"
+            effect_size = mean_difference / pooled_sd if pooled_sd > 0.0 else None
+            test_name = "welch_independent_t_test"
+            method_id = "welch_t_test_mean_difference_v1"
+            if se == 0.0:
+                statistic = 0.0 if mean_difference == 0.0 else None
+                p_value = 1.0 if mean_difference == 0.0 else 0.0
+                ci_lower = ci_upper = mean_difference
+                constant_difference = True
+            else:
+                statistic = mean_difference / se
+                p_value = student_t_two_sided_p(statistic, degrees_of_freedom)
+                critical = student_t_ppf(1.0 - args.alpha / 2.0, degrees_of_freedom)
+                ci_lower, ci_upper = mean_difference - critical * se, mean_difference + critical * se
+                constant_difference = False
         dropped_before, dropped_after, dropped_pairs = missing_before, missing_after, None
         if group_analysis is not None:
             primary = group_analysis["primary_contrast"]
@@ -434,12 +511,12 @@ def run(args):
             test_name = "welch_one_way_anova_with_holm_pairwise"
             missing_sensitivity = None
 
-    sensitivity_analyses = build_sensitivity_analyses(args.design, before, after)
+    sensitivity_analyses = [] if args.outcome_type == "binary" else build_sensitivity_analyses(args.design, before, after)
     if group_analysis is not None:
         sensitivity_analyses = []
     chart_data = build_chart_data(args.design, before, after)
-    distribution_diagnostics = build_distribution_diagnostics(args.design, before, after)
-    standardized_effect = build_standardized_effect_interval(args.design, effect_size, n_before, n_after, args.alpha)
+    distribution_diagnostics = [] if args.outcome_type == "binary" else build_distribution_diagnostics(args.design, before, after)
+    standardized_effect = None if args.outcome_type == "binary" else build_standardized_effect_interval(args.design, effect_size, n_before, n_after, args.alpha)
     if group_analysis is not None:
         effect_name = "glass_delta_reference_group_sd"
         effect_size = mean_difference / math.sqrt(sample_variance(group_value_sets[args.before]))
@@ -451,6 +528,14 @@ def run(args):
         "The confidence interval assumes the selected t-test model is appropriate for the design and data.",
         "Student t probabilities and quantiles were computed with the Python standard library beta-function implementation.",
     ]
+    if args.outcome_type == "binary":
+        notes = [
+            "Binary event coding: 1 means the event occurred and 0 means it did not; group values were checked to contain only 0 and 1.",
+            "The effect estimate is comparison-group event proportion minus reference-group event proportion (risk difference). The confidence interval uses Newcombe's independent Wilson-score method.",
+            "The two-sided p-value uses Fisher's exact test with probability-ordering; no large-sample chi-square approximation is used.",
+            "There is no single reported test statistic or degrees of freedom for the selected exact test; those fields are null. Hedges g and continuous-outcome rank sensitivities are not applicable.",
+            "The practical-threshold verdict compares the risk-difference interval to the prespecified threshold, not the p-value alone.",
+        ]
     if group_analysis is not None:
         notes = [
             "Welch one-way ANOVA tests the omnibus null that all group means are equal while allowing unequal variances.",
@@ -527,6 +612,7 @@ def main():
     parser.add_argument("--row-order-confirmed", action="store_true")
     parser.add_argument("--allow-incomplete-cases", action="store_true")
     parser.add_argument("--alpha", type=float, default=0.05)
+    parser.add_argument("--outcome-type", choices=["continuous", "binary"], default="continuous")
     parser.add_argument("--outcome-min", type=float)
     parser.add_argument("--outcome-max", type=float)
     parser.add_argument("--missing-sensitivity-policy", choices=["none", "scale_bounds"], default="none")

@@ -2,7 +2,7 @@
 
 ## 适用范围
 
-当前可正式分析的主要结局限一个连续指标。支持配对前后测、两组独立样本宽表/长表、经显式转换的两组对照前后测变化值比较，以及 3–8 组独立样本长表。常规配对设计使用配对 t 检验；两组独立样本使用 Welch t 检验；多组独立样本使用 Welch 单因素方差分析并开展全部两两 Welch 比较。多组分析须明确所有组标签、参考组和主比较组，差异按比较组减参考组定义。两两 p 值使用 Holm 步降校正，区间使用 Bonferroni 同时区间；实际意义裁决只看已记录主比较的同时区间。秩检验仅作两组分析的敏感性参照。开始统计前，用户必须确认实验单位以及当前方法所需的独立性；未建模聚类或额外重复测量会阻断此工作流。
+当前每个运行只分析一个主要结局。连续结局支持配对前后测、两组独立样本宽表/长表、经显式转换的两组对照前后测变化值比较，以及 3–8 组独立样本长表。另支持范围严格受限的二分类结局：两组独立样本、数值编码 0/1。常规配对设计使用配对 t 检验；两组连续独立样本使用 Welch t 检验；多组连续独立样本使用 Welch 单因素方差分析并开展全部两两 Welch 比较；两组独立二分类结局报告比较组减参考组的事件率差、Newcombe–Wilson 置信区间和双侧 Fisher 精确检验。多组分析须明确所有组标签、参考组和主比较组，差异按比较组减参考组定义。两两 p 值使用 Holm 步降校正，区间使用 Bonferroni 同时区间；实际意义裁决只看已记录主比较的同时区间。秩检验仅作连续结局两组分析的敏感性参照。开始统计前，用户必须确认实验单位以及当前方法所需的独立性；未建模聚类或额外重复测量会阻断此工作流。
 
 配对分析必须提供唯一 ID 列，或由用户明确确认 CSV 行顺序代表相同实验单位。独立样本不会按行配对。不能根据两列长度相同推断设计。
 
@@ -19,15 +19,15 @@
 
 ## 方法与输出
 
-统计脚本输出均值、均值差、均值差置信区间、检验统计量、自由度、p 值和标准化效应量：配对设计为 Cohen's `d_z`，两组独立设计为基于合并标准差的 Cohen's `d`，多组主比较另报告以参考组标准差为分母的 Glass delta（不报告其置信区间）。多组分析报告 Welch 总体检验、各组样本量/均值/标准差、全部两两 Welch 检验、原始与 Holm 校正 p 值，以及 Bonferroni 同时置信区间。主比较的根级 p 值和区间与多重校正后的结果一致。配对设计补充 Wilcoxon 符号秩检验和符号检验；两组独立设计补充 Mann–Whitney U 检验。对小样本，Wilcoxon 使用条件符号置换分布，符号检验使用精确二项分布；Mann–Whitney U 在组合数可控时穷举带并列秩的标签置换。超出限制时使用明确标记的正态近似，并应用并列校正/连续性校正。输出记录每种方法实际使用的计算路径、检验统计量、p 值和秩效应量。
+连续结局报告均值、均值差、均值差置信区间、检验统计量、自由度、p 值和标准化效应量：配对设计为 Cohen's `d_z`，两组独立设计为基于合并标准差的 Cohen's `d`，多组主比较另报告以参考组标准差为分母的 Glass delta（不报告其置信区间）。多组分析报告 Welch 总体检验、各组样本量/均值/标准差、全部两两 Welch 检验、原始与 Holm 校正 p 值，以及 Bonferroni 同时置信区间。主比较的根级 p 值和区间与多重校正后的结果一致。二分类结局以 `1=事件发生，0=事件未发生` 编码，报告两组事件率及比较组减参考组的风险差；区间为 Newcombe 方法（分别计算 Wilson score 区间后合成），双侧 p 值使用 Fisher 精确检验的概率排序定义。二分类结果不报告 t 统计量、自由度、Hedges g、连续结局秩敏感性分析或 IQR 异常值诊断。配对连续设计补充 Wilcoxon 符号秩检验和符号检验；两组独立连续设计补充 Mann–Whitney U 检验。对小样本，Wilcoxon 使用条件符号置换分布，符号检验使用精确二项分布；Mann–Whitney U 在组合数可控时穷举带并列秩的标签置换。超出限制时使用明确标记的正态近似，并应用并列校正/连续性校正。输出记录每种方法实际使用的计算路径、检验统计量、p 值和秩效应量。
 
 配对 Wilcoxon 检验的零差值按 Wilcox 规则排除，并列绝对差使用平均秩；其零假设涉及配对差值分布关于零对称，不只是“中位数相等”。配对符号检验只使用非零差值的方向。Mann–Whitney U 检验比较两组分布；将其解释为纯粹的位置差异需要额外的相似分布形状假设。报告中应保留这些差别。
 
-方法定义和适用边界参考 [SciPy Wilcoxon 文档](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.wilcoxon.html)、[NIST 配对符号检验说明](https://www.itl.nist.gov/div898/software/dataplot/refman/auxillar/signtest.htm)、[NIST Mann–Whitney U 手册](https://itl.nist.gov/div898/handbook/prc/section3/prc35.htm)、[SciPy Mann–Whitney U 文档](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.mannwhitneyu.html)、[statsmodels Welch ANOVA 文档](https://www.statsmodels.org/stable/generated/statsmodels.stats.oneway.anova_oneway.html) 和 [statsmodels 多重检验文档](https://www.statsmodels.org/stable/_modules/statsmodels/stats/multitest.html)。这些来源支持方法定义及假设说明，不意味着辅助秩检验比均值差主分析在所有研究中更权威或更适用。
+方法定义和适用边界参考 [SciPy Fisher 精确检验文档](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.fisher_exact.html)、[Newcombe 独立比例差区间比较研究](https://doi.org/10.1002/%28SICI%291097-0258%2819980430%2917%3A8%3C873%3A%3AAID-SIM779%3E3.0.CO%3B2-I)、[SciPy Wilcoxon 文档](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.wilcoxon.html)、[NIST 配对符号检验说明](https://www.itl.nist.gov/div898/software/dataplot/refman/auxillar/signtest.htm)、[NIST Mann–Whitney U 手册](https://itl.nist.gov/div898/handbook/prc/section3/prc35.htm)、[SciPy Mann–Whitney U 文档](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.mannwhitneyu.html)、[statsmodels Welch ANOVA 文档](https://www.statsmodels.org/stable/generated/statsmodels.stats.oneway.anova_oneway.html) 和 [statsmodels 多重检验文档](https://www.statsmodels.org/stable/_modules/statsmodels/stats/multitest.html)。这些来源支持方法定义及假设说明，不意味着辅助秩检验比均值差主分析在所有研究中更权威或更适用。
 
 每次统计还生成仅含汇总值的图表数据：分位数摘要和分箱频数；不会把参与者 ID 或逐行原始观测写入图表数据。界面提供均值差及阈值图、分位数带图和频数分布图。
 
-p 值对应的原假设是均值差为零，不检验用户的实际意义阈值。常数配对差会产生退化区间；标准化效应量在差值标准差为零时未定义。此类结果会显式记录，不输出无穷值或静默改写。
+p 值对应的原假设取决于方法：连续方法检验均值差为零，二分类 Fisher 检验比较两组事件率；两者都不检验用户的实际意义阈值。常数配对差会产生退化区间；标准化效应量在差值标准差为零时未定义。此类结果会显式记录，不输出无穷值或静默改写。
 
 ## 裁决规则
 
@@ -59,7 +59,7 @@ p 值对应的原假设是均值差为零，不检验用户的实际意义阈值
 
 ## 当前支持边界（P3）
 
-长表独立样本支持恰好两组，或用户明确列出 3–8 个组的多组分析；三组以上只支持连续结局的独立组 Welch 分析，不能套用于配对、重复测量或集群设计。二分类/等级/计数结局、多次随访和未建模聚类仍没有对应的正式统计方法。分析计划会拒绝非连续结局；研究者不能通过挑选两列把复杂设计伪装成两组 t 检验。多组缺失量程界限敏感性分析尚未实现，因此多组请求不能选择 `scale_bounds`。对照前后测转换提供两组单位级变化值比较，不提供 ANCOVA 或混合模型，也不消除非随机研究的混杂。
+长表独立样本支持恰好两组，或用户明确列出 3–8 个组的多组分析；三组以上只支持连续结局的独立组 Welch 分析，不能套用于配对、重复测量或集群设计。二分类支持范围仅为两独立组且观测值必须严格为 0/1；配对二分类（包括 McNemar）、三组以上二分类、等级/计数结局、多次随访和未建模聚类仍没有对应方法。二分类阈值以风险差比例单位表示（例如 0.05 即 5 个百分点），事件方向必须由研究问题确认。系统会拒绝不满足上述范围的分析计划；不能通过挑选两列把复杂设计伪装成两组检验。二分类目前不提供缺失量程敏感性分析。多组连续分析的缺失量程界限敏感性分析也尚未实现，因此多组请求不能选择 `scale_bounds`。对照前后测转换提供两组单位级变化值比较，不提供 ANCOVA 或混合模型，也不消除非随机研究的混杂。
 
 若用户预先给出结局量程，缺失极端界限敏感性分析会报告在该量程内将缺失值置于有利/不利边界时的均值差范围。它是界限分析，不是置信区间、插补或缺失机制模型；主分析和裁决不会被它自动替换。
 

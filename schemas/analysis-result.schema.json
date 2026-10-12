@@ -84,7 +84,8 @@
       "enum": [
         "paired_t_test_mean_difference_v1",
         "welch_t_test_mean_difference_v1",
-        "welch_one_way_anova_holm_v1"
+        "welch_one_way_anova_holm_v1",
+        "fisher_exact_risk_difference_newcombe_v1"
       ]
     },
     "group_analysis": {
@@ -117,7 +118,8 @@
       "enum": [
         "paired_t_test",
         "welch_independent_t_test",
-        "welch_one_way_anova_with_holm_pairwise"
+        "welch_one_way_anova_with_holm_pairwise",
+        "fisher_exact_test"
       ]
     },
     "alternative": {
@@ -211,7 +213,9 @@
     "effect_size_name": {
       "enum": [
         "cohens_dz",
-        "cohens_d"
+        "cohens_d",
+        "glass_delta_reference_group_sd",
+        "risk_difference"
       ]
     },
     "effect_size": {
@@ -262,7 +266,7 @@
     },
     "sensitivity_analyses": {
       "type": "array",
-      "minItems": 1,
+      "minItems": 0,
       "maxItems": 2,
       "items": {
         "type": "object",
@@ -285,7 +289,7 @@
     },
     "distribution_diagnostics": {
       "type": "array",
-      "minItems": 2,
+      "minItems": 0,
       "maxItems": 3,
       "items": {
         "type": "object",
@@ -304,7 +308,7 @@
       }
     },
     "standardized_effect": {
-      "type": "object",
+      "type": ["object", "null"],
       "required": ["hedges_g", "confidence_interval", "method"],
       "properties": {
         "hedges_g": {"type": ["number", "null"]},

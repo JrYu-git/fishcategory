@@ -84,6 +84,7 @@ function validateGroupAnalysis(groupAnalysis, request) {
 
 export function validateAnalysisResult(result, { runId, request, profile, inputSummary, allowLegacy = false } = {}) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) invalid('result must be an object.');
+  const binaryOutcome = request?.study_suitability?.outcome_type === 'binary';
   const keys = Object.keys(result);
   const missing = REQUIRED_FIELDS.filter((field) => !(allowLegacy && LEGACY_ADDITION_FIELDS.has(field)) && !Object.prototype.hasOwnProperty.call(result, field));
   const extra = keys.filter((field) => !ALLOWED_FIELDS.has(field));
@@ -142,7 +143,7 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
   }
   if (result.non_numeric_before !== 0 || result.non_numeric_after !== 0) invalid('non-numeric measurement counts must be zero after a ready profile.');
   if (!['paired', 'independent'].includes(result.design) || result.alternative !== 'two-sided') invalid('design or alternative is unsupported.');
-  if (!['paired_t_test_mean_difference_v1', 'welch_t_test_mean_difference_v1', 'welch_one_way_anova_holm_v1'].includes(result.method_id)) invalid('method_id is unsupported.');
+  if (!['paired_t_test_mean_difference_v1', 'welch_t_test_mean_difference_v1', 'welch_one_way_anova_holm_v1', 'fisher_exact_risk_difference_newcombe_v1'].includes(result.method_id)) invalid('method_id is unsupported.');
   if (Object.hasOwn(result, 'group_analysis')) {
     if (!request) invalid('group_analysis cannot be verified without the saved request.');
     validateGroupAnalysis(result.group_analysis, request);
@@ -155,7 +156,7 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
 
   if (Object.hasOwn(result, 'sensitivity_analyses')) {
     if (!Array.isArray(result.sensitivity_analyses)) invalid('sensitivity_analyses must be an array.');
-    const expectedMethods = result.group_analysis ? [] : result.design === 'paired'
+    const expectedMethods = result.group_analysis || binaryOutcome ? [] : result.design === 'paired'
       ? ['wilcoxon_signed_rank_v1', 'paired_sign_test_v1']
       : ['mann_whitney_u_v1'];
     if (!sameJson(result.sensitivity_analyses.map((item) => item?.method_id), expectedMethods)) invalid('sensitivity methods do not match the study design.');
@@ -198,7 +199,7 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
     }
   }
   if (Object.hasOwn(result, 'distribution_diagnostics')) {
-    const expected = result.design === 'paired' ? ['before', 'after', 'difference'] : ['before', 'after'];
+    const expected = binaryOutcome ? [] : result.design === 'paired' ? ['before', 'after', 'difference'] : ['before', 'after'];
     if (!Array.isArray(result.distribution_diagnostics) ||
         !sameJson(result.distribution_diagnostics.map((item) => item?.series_id), expected)) {
       invalid('distribution diagnostic series do not match the design.');
@@ -213,13 +214,13 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
       if (item.minimum > item.maximum || item.iqr_lower_fence > item.iqr_upper_fence) invalid('diagnostic bounds are reversed.');
       if (item.moment_skewness !== null && !finite(item.moment_skewness)) invalid('diagnostic skewness must be finite or null.');
     }
-    if (result.distribution_diagnostics[0].n !== result.n_before ||
-        result.distribution_diagnostics[1].n !== result.n_after) invalid('diagnostic sample counts differ from the analysis.');
+    if (!binaryOutcome && (result.distribution_diagnostics[0].n !== result.n_before ||
+        result.distribution_diagnostics[1].n !== result.n_after)) invalid('diagnostic sample counts differ from the analysis.');
   }
   if (Object.hasOwn(result, 'standardized_effect')) {
     const item = result.standardized_effect;
     if (item === null) {
-      if (!Object.hasOwn(result, 'group_analysis')) invalid('standardized effect may be omitted only for an analysis with an explicit group_analysis result.');
+      if (!Object.hasOwn(result, 'group_analysis') && request?.study_suitability?.outcome_type !== 'binary') invalid('standardized effect may be omitted only for a multi-group or binary analysis.');
     } else if (!item || !sameJson(Object.keys(item).sort(), ['hedges_g', 'confidence_interval', 'method'].sort()) ||
         !['hedges_g_normal_approximation', 'undefined_zero_standardizer', 'not_estimable_small_df'].includes(item.method)) {
       invalid('standardized effect summary is invalid.');
@@ -255,10 +256,18 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
         (request.value_column ?? null) !== (profile.value_column ?? null) ||
         !sameJson(request.group_labels ?? null, profile.group_labels ?? null)) invalid('data layout or group labels differ from the saved profile.');
     const multiGroup = request.design === 'independent' && (request.group_labels?.length ?? 0) > 2;
-    const expectedMethod = multiGroup ? 'welch_one_way_anova_holm_v1' : request.design === 'paired' ? 'paired_t_test_mean_difference_v1' : 'welch_t_test_mean_difference_v1';
-    const expectedTest = multiGroup ? 'welch_one_way_anova_with_holm_pairwise' : request.design === 'paired' ? 'paired_t_test' : 'welch_independent_t_test';
-    const expectedEffect = multiGroup ? 'glass_delta_reference_group_sd' : request.design === 'paired' ? 'cohens_dz' : 'cohens_d';
+    if (binaryOutcome && (request.design !== 'independent' || multiGroup || request.missing_sensitivity_policy === 'scale_bounds' || request.outcome_range)) invalid('binary outcomes require exactly two independent groups without continuous-scale missing-data bounds.');
+    const expectedMethod = binaryOutcome ? 'fisher_exact_risk_difference_newcombe_v1' : multiGroup ? 'welch_one_way_anova_holm_v1' : request.design === 'paired' ? 'paired_t_test_mean_difference_v1' : 'welch_t_test_mean_difference_v1';
+    const expectedTest = binaryOutcome ? 'fisher_exact_test' : multiGroup ? 'welch_one_way_anova_with_holm_pairwise' : request.design === 'paired' ? 'paired_t_test' : 'welch_independent_t_test';
+    const expectedEffect = binaryOutcome ? 'risk_difference' : multiGroup ? 'glass_delta_reference_group_sd' : request.design === 'paired' ? 'cohens_dz' : 'cohens_d';
     if (result.method_id !== expectedMethod || result.test !== expectedTest || result.effect_size_name !== expectedEffect) invalid('method, test, or effect-size name does not match the design.');
+    if (binaryOutcome) {
+      if (result.statistic !== null || result.degrees_of_freedom !== null || result.standardized_effect !== null || result.sensitivity_analyses.length !== 0) invalid('binary results must omit a single test statistic, degrees of freedom, Hedges g, and continuous-outcome rank sensitivities.');
+      if (Math.abs(result.mean_before - Math.round(result.mean_before * result.n_before) / result.n_before) > 1e-10 || Math.abs(result.mean_after - Math.round(result.mean_after * result.n_after) / result.n_after) > 1e-10) invalid('binary event proportions do not correspond to integer event counts.');
+      if (result.mean_before < 0 || result.mean_before > 1 || result.mean_after < 0 || result.mean_after > 1 || result.mean_difference_ci[0] < -1 || result.mean_difference_ci[1] > 1) invalid('binary proportions or risk-difference bounds are outside their valid ranges.');
+      if (!finite(result.effect_size) || Math.abs(result.effect_size - result.mean_difference_after_minus_before) > 1e-10) invalid('binary risk-difference effect size does not match the reported event-rate difference.');
+      if (request.meaningful_improvement_threshold > 1) invalid('binary risk-difference threshold exceeds 1.');
+    }
     if (result.pairing_basis !== request.pairing_basis || result.pairing_basis !== profile.pairing_basis) invalid('pairing basis differs from the saved request or profile.');
     if (result.before_column !== request.before_column || result.before_column !== profile.before_column || result.after_column !== request.after_column || result.after_column !== profile.after_column) invalid('measurement columns differ from the saved request or profile.');
     if ((result.pairing_key ?? null) !== (request.pairing_key ?? null) || (result.pairing_key ?? null) !== (profile.pairing_key ?? null)) invalid('pairing key differs from the saved request or profile.');

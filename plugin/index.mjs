@@ -88,9 +88,9 @@ const analysisRequestParameters = object({
   missing_sensitivity_policy: string('Optional prespecified missing-data sensitivity analysis. scale_bounds requires outcome_min and outcome_max.', { enum: ['none', 'scale_bounds'] }),
   alpha: number('Two-sided test alpha in [1e-12, 1); default to 0.05 unless the user specified another value.', { minimum: 1e-12, exclusiveMaximum: 1 }),
   study_suitability: object({
-    outcome_type: string('User-confirmed scale of the primary outcome. This workflow supports continuous numeric outcomes only.', { enum: ['continuous'] }),
+    outcome_type: string('User-confirmed scale of the primary outcome. Binary support is limited to independent two-group 0/1 outcomes; paired binary data remain unsupported.', { enum: ['continuous', 'binary'] }),
     experimental_unit: string('User-confirmed independent experimental unit, such as participant, clinic, or classroom.', { maxLength: 256 }),
-    independent_units_confirmed: boolean('True only when the independent units required by the selected paired or independent t-test are plausibly independent.'),
+    independent_units_confirmed: boolean('True only when the experimental units required by the selected analysis method are plausibly independent.'),
     no_unmodeled_clustering_confirmed: boolean('True only when no unmodeled cluster structure (for example, students nested in classrooms) affects the measurements.'),
     no_additional_repeated_measures_confirmed: boolean('True only when the CSV does not contain additional repeated measurements beyond the selected two conditions/time points.'),
   }),
@@ -601,7 +601,7 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'run_stats',
-      description: 'Run the design-appropriate test: paired/Welch t-test or multi-group Welch ANOVA with all pairwise Welch comparisons, Holm-adjusted p-values, and Bonferroni simultaneous intervals. Produces aggregate-only chart summaries from the unchanged profiled CSV. Sensitivity p-values do not replace the mean-difference threshold analysis. Call only with the exact UUID returned by a successful profile_data result.',
+      description: 'Run a design-appropriate analysis: paired/Welch t-test, multi-group Welch ANOVA, or (for two independent groups with 0/1 coding only) Fisher exact test with a Newcombe-Wilson risk-difference interval. Produces aggregate-only chart summaries from the unchanged profiled CSV. Sensitivity p-values do not replace the estimate-interval threshold analysis. Call only with the exact UUID returned by a successful profile_data result.',
       parameters: runParameters,
       meta: toolMeta('idempotent'),
       async execute(args) {

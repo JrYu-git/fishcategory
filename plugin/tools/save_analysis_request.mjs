@@ -39,10 +39,11 @@ function validateArgs(args) {
   }
   const suitability = args.study_suitability;
   if (!suitability || typeof suitability !== 'object' || Array.isArray(suitability)) throw new Error('study_suitability must contain the user-confirmed analysis assumptions.');
-  if (suitability.outcome_type !== 'continuous') throw new Error('This workflow supports continuous numeric outcomes only. Choose a method designed for binary, ordinal, count, or categorical outcomes.');
+  if (!['continuous', 'binary'].includes(suitability.outcome_type)) throw new Error('outcome_type must be continuous or binary.');
+  if (suitability.outcome_type === 'binary' && args.meaningful_improvement_threshold > 1) throw new Error('A binary risk-difference threshold must be greater than 0 and at most 1 (proportion units).');
   if (typeof suitability.experimental_unit !== 'string' || suitability.experimental_unit.trim() === '') throw new Error('study_suitability.experimental_unit must name the experimental unit.');
   for (const field of ['independent_units_confirmed', 'no_unmodeled_clustering_confirmed', 'no_additional_repeated_measures_confirmed']) {
-    if (suitability[field] !== true) throw new Error(`The t-test suitability gate requires explicit confirmation that ${field} is true. If this assumption is false or unknown, stop and choose a model that represents the study design.`);
+    if (suitability[field] !== true) throw new Error(`The selected-method suitability gate requires explicit confirmation that ${field} is true. If this assumption is false or unknown, stop and choose a model that represents the study design.`);
   }
 }
 
@@ -128,6 +129,14 @@ export async function saveAnalysisRequest(args, { workspaceRoot } = {}) {
   }
   if (profile.file_sha256 !== inputSummary.file_sha256) {
     throw new Error('The input summary and data profile do not agree. Profile the data again before saving an analysis request.');
+  }
+  if (args.study_suitability.outcome_type === 'binary') {
+    if (profile.design !== 'independent' || (profile.group_labels?.length ?? 2) !== 2) {
+      throw new Error('Binary analysis currently supports only two independent groups. Paired binary outcomes need a dedicated McNemar workflow and are not supported here.');
+    }
+    if ((args.missing_sensitivity_policy ?? 'none') !== 'none' || args.outcome_min !== undefined || args.outcome_max !== undefined) {
+      throw new Error('Binary risk-difference analysis does not accept continuous-scale bounds or scale_bounds sensitivity.');
+    }
   }
   if ((profile.group_labels?.length ?? 0) > 2 && (args.missing_sensitivity_policy ?? 'none') === 'scale_bounds') {
     throw new Error('Outcome-range missing-data sensitivity is not yet supported for multi-group analyses. Choose missing_sensitivity_policy="none" or use a supported two-group analysis.');

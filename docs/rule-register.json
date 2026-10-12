@@ -24,6 +24,18 @@
       "limitations": ["Observations must be independent within and between groups.", "The tool does not assess clustering, outliers, or repeated-measure structures."]
     },
     {
+      "id": "fisher_exact_risk_difference_newcombe_v1",
+      "source": [
+        "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.fisher_exact.html",
+        "https://doi.org/10.1002/%28SICI%291097-0258%2819980430%2917%3A8%3C873%3A%3AAID-SIM779%3E3.0.CO%3B2-I"
+      ],
+      "applicability": "Two independent groups with a binary outcome coded exactly 0 for no event and 1 for event.",
+      "implementation": "scripts/run_stats.py and scripts/run_stats_portable.py: two-sided Fisher exact test using probability ordering; risk difference is comparison-group event proportion minus reference-group event proportion; confidence interval combines the independent Wilson score intervals using Newcombe's method.",
+      "parameters": ["alpha", "reference group", "comparison group", "0/1 event coding"],
+      "output_fields": ["mean_before", "mean_after", "mean_difference_after_minus_before", "mean_difference_ci", "p_value", "effect_size_name", "effect_size"],
+      "limitations": ["Supports exactly two independent groups; paired binary, McNemar, and multi-group binary analyses are unsupported.", "The p-value uses Fisher's probability-ordering two-sided convention; no single test statistic or degrees of freedom is reported.", "The interval is an unadjusted per-outcome interval; cross-outcome multiplicity correction is not implemented."]
+    },
+    {
       "id": "p_value_interpretation_asa_2016",
       "source": [
         "https://doi.org/10.1080/00031305.2016.1154108"

@@ -47,6 +47,20 @@ function pFmt(value) {
   return value.toLocaleString('zh-CN', { maximumSignificantDigits: 3 });
 }
 function unit(request) { return request?.outcome_unit ? ` ${request.outcome_unit}` : ''; }
+function isBinaryOutcome(request, analysis) {
+  return request?.study_suitability?.outcome_type === 'binary' || analysis?.method_id === 'fisher_exact_risk_difference_newcombe_v1';
+}
+function rateFmt(value) { return finite(value) ? `${fmt(value * 100)}%` : '未提供'; }
+function differenceFmt(value, request, analysis) {
+  return isBinaryOutcome(request, analysis) ? `${fmt(value * 100)} 个百分点` : `${fmt(value)}${unit(request)}`;
+}
+function intervalFmt(interval, request, analysis) {
+  return Array.isArray(interval) && interval.length === 2
+    ? `[${differenceFmt(interval[0], request, analysis)}, ${differenceFmt(interval[1], request, analysis)}]`
+    : '未提供';
+}
+function thresholdFmt(value, request, analysis) { return differenceFmt(value, request, analysis); }
+function estimateLabel(request, analysis) { return isBinaryOutcome(request, analysis) ? '风险差（事件率差）' : '均值差'; }
 function safeDate(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
@@ -85,10 +99,10 @@ function decisionInterpretations(request, analysis, verdict) {
   const lower = Math.min(...interval);
   const upper = Math.max(...interval);
   const delta = direction === 'increase' ? threshold : -threshold;
-  const unitText = unit(request);
-  const intervalText = `${confidence}% 置信区间 [${fmt(lower)}, ${fmt(upper)}]${unitText}`;
-  const estimateText = finite(estimate) ? `估计均值差为 ${fmt(estimate)}${unitText}；` : '';
-  const thresholdText = `预设的${directionLabel}改善阈值 δ 为 ${fmt(threshold)}${unitText}`;
+  const binary = isBinaryOutcome(request, analysis);
+  const intervalText = `${confidence}% 置信区间 ${intervalFmt([lower, upper], request, analysis)}`;
+  const estimateText = finite(estimate) ? `估计${binary ? '风险差（比较组事件率 − 参考组事件率）' : '均值差'}为 ${differenceFmt(estimate, request, analysis)}；` : '';
+  const thresholdText = `预设的${directionLabel}改善阈值 δ 为 ${thresholdFmt(threshold, request, analysis)}`;
   const category = verdict?.category;
 
   if (!verdict) {
@@ -102,8 +116,8 @@ function decisionInterpretations(request, analysis, verdict) {
     const intervalBeyondThreshold = direction === 'increase' ? lower > delta : upper < delta;
     if (intervalBeyondThreshold) {
       const professionalRelation = direction === 'increase'
-        ? `置信区间下限 ${fmt(lower)} 高于阈值 ${fmt(threshold)}${unitText}`
-        : `置信区间上限 ${fmt(upper)} 低于下降界线 −δ（${fmt(-threshold)}${unitText}）`;
+        ? `置信区间下限 ${differenceFmt(lower, request, analysis)} 高于阈值 ${thresholdFmt(threshold, request, analysis)}`
+        : `置信区间上限 ${differenceFmt(upper, request, analysis)} 低于下降界线 −δ（${thresholdFmt(-threshold, request, analysis)}）`;
       return {
         professional: `${estimateText}${intervalText}。${thresholdText}。${professionalRelation}，整个区间都落在预设的有意义改善范围内；按本次规则，结果支持改善幅度超过该标准。`,
         plain: `即使按区间中较保守的一端来看，改善幅度仍超过你事先设定的门槛。因此，这份数据支持“改善达到了实际意义标准”。`,
@@ -115,8 +129,8 @@ function decisionInterpretations(request, analysis, verdict) {
     const excludesThreshold = direction === 'increase' ? upper < threshold : lower > -threshold;
     if (excludesThreshold) {
       const professionalRelation = direction === 'increase'
-        ? `区间上限 ${fmt(upper)} 低于改善阈值 ${fmt(threshold)}${unitText}`
-        : `区间下限 ${fmt(lower)} 高于下降界线 −δ（${fmt(-threshold)}${unitText}）`;
+        ? `区间上限 ${differenceFmt(upper, request, analysis)} 低于改善阈值 ${thresholdFmt(threshold, request, analysis)}`
+        : `区间下限 ${differenceFmt(lower, request, analysis)} 高于下降界线 −δ（${thresholdFmt(-threshold, request, analysis)}）`;
       return {
         professional: `${estimateText}${intervalText}。${thresholdText}。${professionalRelation}，区间排除了达到该阈值的目标方向改善；这不构成“效应为零”或“等效”的证明。`,
         plain: `目前没有证据表明改善大到超过预设门槛。不过，小于门槛的改善、没有变化或朝相反方向变化仍有可能；这不等于证明完全无效。`,
@@ -325,12 +339,13 @@ function renderSummary(profile, request, analysis, verdict) {
   }
   const estimate = analysis.mean_difference_after_minus_before;
   const ci = analysis.mean_difference_ci;
-  const ciText = Array.isArray(ci) && ci.length === 2 ? `[${fmt(ci[0])}, ${fmt(ci[1])}]${unit(request)}` : '未提供';
+  const binary = isBinaryOutcome(request, analysis);
+  const ciText = intervalFmt(ci, request, analysis);
   const n = analysis.n_complete_pairs ?? analysis.n_before ?? analysis.n_rows ?? '—';
   grid.append(summaryCard('纳入分析', String(n), `设计：${designLabels[analysis.design] || analysis.design || '未提供'}`));
-  grid.append(summaryCard('平均变化', `${fmt(estimate)}${unit(request)}`, `95% CI ${ciText}`, 'metric-accent'));
-  grid.append(summaryCard('统计证据', `p ${pFmt(analysis.p_value)}`, `${analysis.effect_size_name || '效应量'}：${fmt(analysis.effect_size)}`));
-  grid.append(summaryCard('裁决状态', verdict ? (verdictLabels[verdict.category] || verdict.category) : '等待裁决', request && finite(request.meaningful_improvement_threshold) ? `实际意义阈值 ${fmt(request.meaningful_improvement_threshold)}${unit(request)}` : '尚无预设实际意义阈值', verdict ? 'metric-verdict' : ''));
+  grid.append(summaryCard(binary ? '风险差' : '平均变化', differenceFmt(estimate, request, analysis), `${Math.round((analysis.confidence_level || 0.95) * 100)}% CI ${ciText}`, 'metric-accent'));
+  grid.append(summaryCard('统计证据', `p ${pFmt(analysis.p_value)}`, binary ? `风险差：${differenceFmt(analysis.effect_size, request, analysis)}` : `${analysis.effect_size_name || '效应量'}：${fmt(analysis.effect_size)}`));
+  grid.append(summaryCard('裁决状态', verdict ? (verdictLabels[verdict.category] || verdict.category) : '等待裁决', request && finite(request.meaningful_improvement_threshold) ? `实际意义阈值 ${thresholdFmt(request.meaningful_improvement_threshold, request, analysis)}` : '尚无预设实际意义阈值', verdict ? 'metric-verdict' : ''));
 }
 
 function cardHeading(kicker, title, description = '') {
@@ -403,7 +418,7 @@ function renderProfile(profile, request, analysis) {
   if (request) {
     const plan = element('div', 'plan-strip');
     plan.append(element('span', 'eyebrow', '已保存的分析计划'));
-    plan.append(element('p', '', `${request.outcome_name || '主要结局'} · 改善方向：${request.improvement_direction === 'decrease' ? '下降' : request.improvement_direction === 'increase' ? '上升' : '未提供'} · 阈值：${fmt(request.meaningful_improvement_threshold)}${unit(request)}`));
+    plan.append(element('p', '', `${request.outcome_name || '主要结局'} · 改善方向：${request.improvement_direction === 'decrease' ? '下降' : request.improvement_direction === 'increase' ? '上升' : '未提供'} · 阈值：${thresholdFmt(request.meaningful_improvement_threshold, request, snapshot.analysis)}`));
     card.append(plan);
   }
 }
@@ -455,7 +470,7 @@ function renderDecision(snapshot, request, analysis, verdict) {
       : lower > thresholdInObservedDirection ? '整体超过上升阈值' : upper < thresholdInObservedDirection ? '区间整体未达到上升阈值' : '区间跨越上升阈值';
     const compare = element('div', 'threshold-compare');
     compare.append(element('span', 'eyebrow', '数字依据'), element('strong', '', relation));
-    compare.append(element('span', '', `${Math.round((analysis.confidence_level || 0.95) * 100)}% 置信区间 [${fmt(lower)}, ${fmt(upper)}]${unit(request)} · 预设阈值 ${fmt(threshold)}${unit(request)}`));
+    compare.append(element('span', '', `${Math.round((analysis.confidence_level || 0.95) * 100)}% 置信区间 ${intervalFmt([lower, upper], request, analysis)} · 预设阈值 ${thresholdFmt(threshold, request, analysis)}`));
     compare.append(element('span', 'threshold-note', '统计显著性和实际意义回答不同问题；本裁决依据置信区间与预设阈值的关系，不单凭 p 值决定。'));
     card.append(compare);
   }
@@ -547,14 +562,15 @@ function renderAnalysis(analysis, request) {
     return;
   }
   const metrics = element('div', 'analysis-metrics');
-  addKeyValue(metrics, analysis.design === 'paired' ? '前测均值' : analysis.group_analysis?.primary_contrast?.reference_group || '组 1 均值', `${fmt(analysis.mean_before)}${unit(request)}`);
-  addKeyValue(metrics, analysis.design === 'paired' ? '后测均值' : analysis.group_analysis?.primary_contrast?.comparison_group || '组 2 均值', `${fmt(analysis.mean_after)}${unit(request)}`);
-  addKeyValue(metrics, '平均差异', `${fmt(analysis.mean_difference_after_minus_before)}${unit(request)}`);
+  const binary = isBinaryOutcome(request, analysis);
+  addKeyValue(metrics, binary ? '参考组事件率' : analysis.design === 'paired' ? '前测均值' : analysis.group_analysis?.primary_contrast?.reference_group || '组 1 均值', binary ? rateFmt(analysis.mean_before) : `${fmt(analysis.mean_before)}${unit(request)}`);
+  addKeyValue(metrics, binary ? '比较组事件率' : analysis.design === 'paired' ? '后测均值' : analysis.group_analysis?.primary_contrast?.comparison_group || '组 2 均值', binary ? rateFmt(analysis.mean_after) : `${fmt(analysis.mean_after)}${unit(request)}`);
+  addKeyValue(metrics, estimateLabel(request, analysis), differenceFmt(analysis.mean_difference_after_minus_before, request, analysis));
   const ci = analysis.mean_difference_ci;
-  addKeyValue(metrics, `${Math.round((analysis.confidence_level || 0.95) * 100)}% 置信区间`, Array.isArray(ci) && ci.length === 2 ? `[${fmt(ci[0])}, ${fmt(ci[1])}]${unit(request)}` : '未提供');
-  addKeyValue(metrics, '检验统计量 / df', `${fmt(analysis.statistic)} / ${fmt(analysis.degrees_of_freedom, 2)}`);
+  addKeyValue(metrics, `${Math.round((analysis.confidence_level || 0.95) * 100)}% 置信区间`, intervalFmt(ci, request, analysis));
+  addKeyValue(metrics, '检验方法', binary ? 'Fisher 精确检验' : `${fmt(analysis.statistic)} / ${fmt(analysis.degrees_of_freedom, 2)}`);
   addKeyValue(metrics, '双侧 p 值', pFmt(analysis.p_value));
-  addKeyValue(metrics, analysis.effect_size_name || '效应量', fmt(analysis.effect_size));
+  addKeyValue(metrics, binary ? '风险差（比例）' : analysis.effect_size_name || '效应量', binary ? differenceFmt(analysis.effect_size, request, analysis) : fmt(analysis.effect_size));
   addKeyValue(metrics, '分析方法', analysis.method_id || '未提供');
   card.append(metrics);
   renderGroupAnalysis(card, analysis.group_analysis, request);
@@ -606,30 +622,34 @@ function renderEstimateChart(target, analysis, request) {
   const ci = analysis?.mean_difference_ci;
   const estimate = analysis?.mean_difference_after_minus_before;
   if (!Array.isArray(ci) || ci.length !== 2 || !ci.every(finite) || !finite(estimate)) {
-    target.append(element('p', 'chart-empty', '这条运行没有可绘制的均值差置信区间。'));
+    target.append(element('p', 'chart-empty', `这条运行没有可绘制的${estimateLabel(request, analysis)}置信区间。`));
     return;
   }
-  const low = Math.min(...ci);
-  const high = Math.max(...ci);
+  const scale = isBinaryOutcome(request, analysis) ? 100 : 1;
+  const low = Math.min(...ci) * scale;
+  const high = Math.max(...ci) * scale;
+  const estimateShown = estimate * scale;
   const threshold = finite(request?.meaningful_improvement_threshold)
     ? (request.improvement_direction === 'decrease' ? -request.meaningful_improvement_threshold : request.meaningful_improvement_threshold) : null;
-  const domain = numericDomain([0, low, high, estimate, threshold].filter(finite));
+  const thresholdShown = threshold === null ? null : threshold * scale;
+  const domain = numericDomain([0, low, high, estimateShown, thresholdShown].filter(finite));
   const x = (value) => 64 + ((value - domain[0]) / (domain[1] - domain[0])) * 600;
-  const svg = svgElement('svg', { viewBox: '0 0 720 210', role: 'img', 'aria-label': `平均差 ${fmt(estimate)}，置信区间 ${fmt(low)} 至 ${fmt(high)}` });
+  const binary = isBinaryOutcome(request, analysis);
+  const svg = svgElement('svg', { viewBox: '0 0 720 210', role: 'img', 'aria-label': `${estimateLabel(request, analysis)} ${differenceFmt(estimate, request, analysis)}，置信区间 ${intervalFmt(ci, request, analysis)}` });
   svg.append(svgElement('text', { x: 64, y: 26, class: 'chart-title' }, `${Math.round((analysis.confidence_level || 0.95) * 100)}% 置信区间与预设阈值`));
   svg.append(svgElement('line', { x1: 64, y1: 112, x2: 664, y2: 112, class: 'chart-track' }));
   svg.append(svgElement('line', { x1: x(0), y1: 55, x2: x(0), y2: 145, class: 'chart-zero' }));
-  if (threshold !== null) svg.append(svgElement('line', { x1: x(threshold), y1: 48, x2: x(threshold), y2: 150, class: 'chart-threshold' }));
+  if (thresholdShown !== null) svg.append(svgElement('line', { x1: x(thresholdShown), y1: 48, x2: x(thresholdShown), y2: 150, class: 'chart-threshold' }));
   svg.append(svgElement('line', { x1: x(low), y1: 112, x2: x(high), y2: 112, class: 'chart-interval' }));
-  svg.append(svgElement('circle', { cx: x(estimate), cy: 112, r: 8, class: 'chart-estimate' }));
+  svg.append(svgElement('circle', { cx: x(estimateShown), cy: 112, r: 8, class: 'chart-estimate' }));
   svg.append(svgElement('text', { x: 64, y: 176, class: 'chart-axis', 'text-anchor': 'start' }, fmt(domain[0], 2)));
   svg.append(svgElement('text', { x: x(0), y: 176, class: 'chart-axis', 'text-anchor': 'middle' }, '0'));
   svg.append(svgElement('text', { x: 664, y: 176, class: 'chart-axis', 'text-anchor': 'end' }, fmt(domain[1], 2)));
   target.append(svg);
-  const legend = [{ id: 'estimate', label: '均值差' }, { id: 'interval', label: '置信区间' }];
-  if (threshold !== null) legend.push({ id: 'threshold', label: `实际意义界线 ${fmt(threshold)}${unit(request)}` });
+  const legend = [{ id: 'estimate', label: estimateLabel(request, analysis) }, { id: 'interval', label: '置信区间' }];
+  if (threshold !== null) legend.push({ id: 'threshold', label: `实际意义界线 ${thresholdFmt(threshold, request, analysis)}` });
   addLegend(target, legend);
-  target.append(element('p', 'chart-caption', `估计值 ${fmt(estimate)}${unit(request)} · 区间 [${fmt(low)}, ${fmt(high)}]${unit(request)}`));
+  target.append(element('p', 'chart-caption', `估计值 ${differenceFmt(estimate, request, analysis)} · 区间 ${intervalFmt(ci, request, analysis)}`));
 }
 
 function renderQuartileChart(target, analysis) {
@@ -710,11 +730,12 @@ function markdownReport(snapshot) {
     `- 研究设计：${designLabels[profile.design || analysis.design] || profile.design || analysis.design || '未提供'}`,
     `- 结局：${request.outcome_name || '未提供'}${request.outcome_unit ? `（${request.outcome_unit}）` : ''}`,
     `- 纳入样本：${analysis.group_analysis ? `${analysis.group_analysis.groups.length} 组；总 N ${analysis.group_analysis.groups.reduce((sum, group) => sum + group.n, 0)}` : (analysis.n_complete_pairs ?? analysis.n_before ?? analysis.n_rows ?? '未提供')}`,
-    `- ${analysis.group_analysis ? '主比较均值差' : '均值差'}：${fmt(analysis.mean_difference_after_minus_before)} ${request.outcome_unit || ''}`,
-    `- ${analysis.group_analysis ? 'Bonferroni 同时区间' : `${Math.round((analysis.confidence_level || 0.95) * 100)}% CI`}：${ci}`,
-    `- 统计量：${fmt(analysis.statistic)}，df=${fmt(analysis.degrees_of_freedom, 2)}，p=${pFmt(analysis.p_value)}${analysis.group_analysis ? '（Holm 校正）' : ''}`,
-    `- 效应量：${analysis.effect_size_name || '未提供'} ${fmt(analysis.effect_size)}`,
-    `- 实际意义阈值：${fmt(request.meaningful_improvement_threshold)} ${request.outcome_unit || ''}`,
+    `- ${analysis.group_analysis ? '主比较均值差' : estimateLabel(request, analysis)}：${differenceFmt(analysis.mean_difference_after_minus_before, request, analysis)}`,
+    ...(isBinaryOutcome(request, analysis) ? [`- 参考组事件率：${rateFmt(analysis.mean_before)}；比较组事件率：${rateFmt(analysis.mean_after)}`] : []),
+    `- ${analysis.group_analysis ? 'Bonferroni 同时区间' : `${Math.round((analysis.confidence_level || 0.95) * 100)}% CI`}：${intervalFmt(analysis.mean_difference_ci, request, analysis)}`,
+    `- ${isBinaryOutcome(request, analysis) ? '检验方法：Fisher 精确检验' : `统计量：${fmt(analysis.statistic)}，df=${fmt(analysis.degrees_of_freedom, 2)}`}，p=${pFmt(analysis.p_value)}${analysis.group_analysis ? '（Holm 校正）' : ''}`,
+    `- 效应量：${analysis.effect_size_name || '未提供'} ${isBinaryOutcome(request, analysis) ? differenceFmt(analysis.effect_size, request, analysis) : fmt(analysis.effect_size)}`,
+    `- 实际意义阈值：${thresholdFmt(request.meaningful_improvement_threshold, request, analysis)}`,
     `- 裁决：${verdictLabels[verdict.category] || verdict.category || '尚未保存'}`,
     '', '## 专业解释', '', explanations.professional,
     '', '## 通俗说明', '', explanations.plain,

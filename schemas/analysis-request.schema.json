@@ -42,7 +42,7 @@
       "type": "object",
       "required": ["outcome_type", "experimental_unit", "independent_units_confirmed", "no_unmodeled_clustering_confirmed", "no_additional_repeated_measures_confirmed"],
       "properties": {
-        "outcome_type": {"const": "continuous"},
+        "outcome_type": {"enum": ["continuous", "binary"]},
         "experimental_unit": {"type": "string", "minLength": 1},
         "independent_units_confirmed": {"const": true},
         "no_unmodeled_clustering_confirmed": {"const": true},
