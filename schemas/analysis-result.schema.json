@@ -3,67 +3,313 @@
   "title": "Deterministic analysis result",
   "type": "object",
   "required": [
-    "implementation_version", "software_versions", "method_id", "design", "pairing_basis", "test", "alternative",
-    "before_column", "after_column", "pairing_key", "n_rows", "n_before", "n_after", "n_complete_pairs",
-    "mean_before", "mean_after", "mean_difference_after_minus_before", "confidence_level", "mean_difference_ci",
-    "statistic", "degrees_of_freedom", "p_value", "effect_size_name", "effect_size", "alpha", "missing_before",
-    "missing_after", "dropped_incomplete_pairs", "dropped_before", "dropped_after", "non_numeric_before",
-    "non_numeric_after", "notes", "run_id", "file_name", "file_sha256", "analysis_request", "analyzed_at"
+    "implementation_version",
+    "software_versions",
+    "method_id",
+    "design",
+    "pairing_basis",
+    "test",
+    "alternative",
+    "before_column",
+    "after_column",
+    "pairing_key",
+    "n_rows",
+    "n_before",
+    "n_after",
+    "n_complete_pairs",
+    "mean_before",
+    "mean_after",
+    "mean_difference_after_minus_before",
+    "confidence_level",
+    "mean_difference_ci",
+    "statistic",
+    "degrees_of_freedom",
+    "p_value",
+    "effect_size_name",
+    "effect_size",
+    "alpha",
+    "missing_before",
+    "missing_after",
+    "dropped_incomplete_pairs",
+    "dropped_before",
+    "dropped_after",
+    "non_numeric_before",
+    "non_numeric_after",
+    "notes",
+    "run_id",
+    "file_name",
+    "file_sha256",
+    "analysis_request",
+    "analyzed_at",
+    "excluded_record_count",
+    "exclusion_log_file",
+    "exclusion_log_sha256",
+    "provenance"
   ],
   "properties": {
-    "implementation_version": {"type": "string"},
+    "implementation_version": {
+      "type": "string"
+    },
     "software_versions": {
       "type": "object",
-      "required": ["python", "numpy", "pandas", "scipy"],
+      "required": [
+        "python",
+        "numpy",
+        "pandas",
+        "scipy"
+      ],
       "properties": {
-        "python": {"type": "string"},
-        "numpy": {"type": "string"},
-        "pandas": {"type": "string"},
-        "scipy": {"type": "string"}
+        "python": {
+          "type": "string"
+        },
+        "numpy": {
+          "type": "string"
+        },
+        "pandas": {
+          "type": "string"
+        },
+        "scipy": {
+          "type": "string"
+        }
       },
       "additionalProperties": false
     },
-    "method_id": {"enum": ["paired_t_test_mean_difference_v1", "welch_t_test_mean_difference_v1"]},
-    "design": {"enum": ["paired", "independent"]},
-    "pairing_basis": {"enum": ["id_column", "user_confirmed_row_order", "not_applicable"]},
-    "test": {"enum": ["paired_t_test", "welch_independent_t_test"]},
-    "alternative": {"const": "two-sided"},
-    "before_column": {"type": "string"},
-    "after_column": {"type": "string"},
-    "pairing_key": {"type": ["string", "null"]},
-    "n_rows": {"type": "integer", "minimum": 0},
-    "n_before": {"type": "integer", "minimum": 2},
-    "n_after": {"type": "integer", "minimum": 2},
-    "n_complete_pairs": {"type": ["integer", "null"], "minimum": 2},
-    "mean_before": {"type": "number"},
-    "mean_after": {"type": "number"},
-    "mean_difference_after_minus_before": {"type": "number"},
-    "confidence_level": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+    "method_id": {
+      "enum": [
+        "paired_t_test_mean_difference_v1",
+        "welch_t_test_mean_difference_v1"
+      ]
+    },
+    "design": {
+      "enum": [
+        "paired",
+        "independent"
+      ]
+    },
+    "pairing_basis": {
+      "enum": [
+        "id_column",
+        "user_confirmed_row_order",
+        "not_applicable"
+      ]
+    },
+    "test": {
+      "enum": [
+        "paired_t_test",
+        "welch_independent_t_test"
+      ]
+    },
+    "alternative": {
+      "const": "two-sided"
+    },
+    "before_column": {
+      "type": "string"
+    },
+    "after_column": {
+      "type": "string"
+    },
+    "pairing_key": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "n_rows": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "n_before": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "n_after": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "n_complete_pairs": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 2
+    },
+    "mean_before": {
+      "type": "number"
+    },
+    "mean_after": {
+      "type": "number"
+    },
+    "mean_difference_after_minus_before": {
+      "type": "number"
+    },
+    "confidence_level": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 1
+    },
     "mean_difference_ci": {
       "type": "array",
-      "prefixItems": [{"type": ["number", "null"]}, {"type": ["number", "null"]}],
+      "prefixItems": [
+        {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      ],
       "minItems": 2,
       "maxItems": 2
     },
-    "statistic": {"type": ["number", "null"]},
-    "degrees_of_freedom": {"type": ["number", "null"], "exclusiveMinimum": 0},
-    "p_value": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
-    "effect_size_name": {"enum": ["cohens_dz", "cohens_d"]},
-    "effect_size": {"type": ["number", "null"]},
-    "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
-    "missing_before": {"type": "integer", "minimum": 0},
-    "missing_after": {"type": "integer", "minimum": 0},
-    "dropped_incomplete_pairs": {"type": ["integer", "null"], "minimum": 0},
-    "dropped_before": {"type": "integer", "minimum": 0},
-    "dropped_after": {"type": "integer", "minimum": 0},
-    "non_numeric_before": {"const": 0},
-    "non_numeric_after": {"const": 0},
-    "notes": {"type": "array", "items": {"type": "string"}},
-    "run_id": {"type": "string", "format": "uuid"},
-    "file_name": {"type": "string"},
-    "file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "analysis_request": {"$ref": "analysis-request.schema.json"},
-    "analyzed_at": {"type": "string", "format": "date-time"}
+    "statistic": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "degrees_of_freedom": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "exclusiveMinimum": 0
+    },
+    "p_value": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 1
+    },
+    "effect_size_name": {
+      "enum": [
+        "cohens_dz",
+        "cohens_d"
+      ]
+    },
+    "effect_size": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "alpha": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 1
+    },
+    "missing_before": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "missing_after": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "dropped_incomplete_pairs": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "dropped_before": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "dropped_after": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "non_numeric_before": {
+      "const": 0
+    },
+    "non_numeric_after": {
+      "const": 0
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "run_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "file_name": {
+      "type": "string"
+    },
+    "file_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "analysis_request": {
+      "$ref": "analysis-request.schema.json"
+    },
+    "analyzed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "excluded_record_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "exclusion_log_file": {
+      "const": "exclusion-log.json"
+    },
+    "exclusion_log_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "provenance": {
+      "type": "object",
+      "required": [
+        "plugin_version",
+        "plugin_tree_sha256",
+        "runner_script_sha256",
+        "plugin_manifest_sha256",
+        "statistical_policy_sha256",
+        "rule_register_sha256",
+        "skill_sha256"
+      ],
+      "properties": {
+        "plugin_version": {
+          "type": "string"
+        },
+        "plugin_tree_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "runner_script_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "plugin_manifest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "statistical_policy_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "rule_register_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "skill_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "additionalProperties": false
+    }
   },
   "additionalProperties": false
 }

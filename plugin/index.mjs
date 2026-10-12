@@ -91,14 +91,45 @@ function toolResult(structured) {
   };
 }
 
+const STABLE_ERROR_CODES = new Set([
+  'WORKSPACE', 'DATA', 'PARAMETER', 'RUNNER_TIMEOUT', 'DEPENDENCY',
+  'RUNNER_OUTPUT_LIMIT', 'RUNNER_FAILED', 'RUNNER_EXIT', 'INVALID_RUNNER_OUTPUT',
+  'CONFLICT', 'INCOMPLETE_RUN', 'TOOL_EXECUTION_FAILED',
+]);
+const ERROR_CODE_ALIASES = {
+  EACCES: 'WORKSPACE',
+  EPERM: 'WORKSPACE',
+  ENOENT: 'WORKSPACE',
+  ENOTDIR: 'WORKSPACE',
+  EISDIR: 'WORKSPACE',
+  EEXIST: 'CONFLICT',
+  EINVAL: 'PARAMETER',
+};
+const ERROR_ACTIONS = {
+  WORKSPACE: '确认 CSV 位于当前工作区且路径可访问；文件已移动时，请重新创建数据画像。',
+  DATA: '核对 CSV 表头、所选测量列和缺失/非数值记录；修正数据后重新创建画像。',
+  PARAMETER: '核对 run_id、设计、列名和预先确认的计划参数；run_id 必须使用画像工具返回的 UUID。',
+  RUNNER_TIMEOUT: '统计未完成。检查数据行数和机器负载后重试；不要为了通过分析而擅自删改观测。',
+  DEPENDENCY: '检查便携包自带的 Python、统计依赖和 runner 路径是否完整，再重试。',
+  RUNNER_OUTPUT_LIMIT: '统计输出超过支持上限。检查数据规模和 runner 日志；不要无记录地删除观测。',
+  RUNNER_FAILED: '统计未完成。保留错误信息，检查便携解释器与依赖后再重试。',
+  RUNNER_EXIT: '统计程序异常退出。检查错误信息与运行日志；不要将失败当作已保存结果。',
+  INVALID_RUNNER_OUTPUT: '统计程序没有返回可验证的结果。请检查 runner 版本和日志，不要手工补造正式产物。',
+  CONFLICT: '此 run_id 已有不同内容的正式产物。请重新画像以创建新 run_id，不要覆盖或混用产物。',
+  INCOMPLETE_RUN: '运行记录缺少必需阶段。先查询该 run_id 的状态，再从最后一个完整阶段恢复。',
+  TOOL_EXECUTION_FAILED: '操作未完成。保留工具名称、错误码和日志，确认输入及工作区后再重试。',
+};
+
 function toolErrorResult(toolName, error) {
   const rawMessage = error && typeof error.message === 'string' ? error.message : String(error);
   const message = rawMessage.slice(0, 2000);
   const rawCode = error && typeof error.code === 'string' ? error.code : 'TOOL_EXECUTION_FAILED';
-  const code = /^[A-Za-z0-9_.:-]{1,64}$/u.test(rawCode) ? rawCode : 'TOOL_EXECUTION_FAILED';
-  const structured = { error: { tool: toolName, code, message } };
+  const candidate = ERROR_CODE_ALIASES[rawCode] ?? rawCode;
+  const code = STABLE_ERROR_CODES.has(candidate) ? candidate : 'TOOL_EXECUTION_FAILED';
+  const action = ERROR_ACTIONS[code];
+  const structured = { error: { tool: toolName, code, message, action } };
   return {
-    content: [{ type: 'text', text: `${toolName} failed (${code}): ${message}` }],
+    content: [{ type: 'text', text: `${toolName} failed (${code}): ${message}\n建议：${action}` }],
     isError: true,
     structured,
   };
@@ -160,7 +191,7 @@ function readSkillDefinition(markdown) {
 const SERVICE_SCHEMA = {
   inputSchema: {
     type: 'object',
-    properties: { run_id: { type: 'string', pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' } },
+    properties: { run_id: { type: 'string', pattern: RUN_ID_PATTERN } },
     required: ['run_id'],
     additionalProperties: false,
   },
@@ -168,12 +199,19 @@ const SERVICE_SCHEMA = {
     type: 'object',
     properties: {
       run_id: { type: 'string' },
+      state: { enum: ['not_found', 'incomplete', 'profiled', 'planned', 'analyzed', 'complete'] },
       profile: {
         anyOf: [
           { type: 'null' },
           {
             type: 'object',
             properties: {
+              design: { enum: ['paired', 'independent'] },
+              before_column: { type: 'string' },
+              after_column: { type: 'string' },
+              pairing_basis: { enum: ['id_column', 'user_confirmed_row_order', 'not_applicable'] },
+              pairing_key: { type: ['string', 'null'] },
+              row_order_confirmed: { type: 'boolean' },
               ready_for_analysis: { type: 'boolean' },
               row_count: { type: 'integer' },
               before_missing_count: { type: 'integer' },
@@ -186,7 +224,7 @@ const SERVICE_SCHEMA = {
               issues: { type: 'array', items: { type: 'string' } },
               warnings: { type: 'array', items: { type: 'string' } },
             },
-            required: ['ready_for_analysis', 'row_count', 'before_missing_count', 'after_missing_count', 'before_non_numeric_count', 'after_non_numeric_count', 'complete_pair_count', 'available_before_count', 'available_after_count', 'issues', 'warnings'],
+            required: ['design', 'before_column', 'after_column', 'pairing_basis', 'pairing_key', 'row_order_confirmed', 'ready_for_analysis', 'row_count', 'before_missing_count', 'after_missing_count', 'before_non_numeric_count', 'after_non_numeric_count', 'complete_pair_count', 'available_before_count', 'available_after_count', 'issues', 'warnings'],
             additionalProperties: false,
           },
         ],
@@ -200,10 +238,12 @@ const SERVICE_SCHEMA = {
               outcome_name: { type: 'string' },
               outcome_unit: { type: 'string' },
               meaningful_improvement_threshold: { type: 'number' },
-              improvement_direction: { type: 'string' },
+              improvement_direction: { enum: ['increase', 'decrease'] },
               threshold_predeclared: { type: 'boolean' },
+              allow_incomplete_cases: { type: 'boolean' },
+              alpha: { type: 'number' },
             },
-            required: ['outcome_name', 'outcome_unit', 'meaningful_improvement_threshold', 'improvement_direction', 'threshold_predeclared'],
+            required: ['outcome_name', 'outcome_unit', 'meaningful_improvement_threshold', 'improvement_direction', 'threshold_predeclared', 'allow_incomplete_cases', 'alpha'],
             additionalProperties: false,
           },
         ],
@@ -214,17 +254,65 @@ const SERVICE_SCHEMA = {
           {
             type: 'object',
             properties: {
+              design: { enum: ['paired', 'independent'] },
               method_id: { type: 'string' },
+              before_column: { type: 'string' },
+              after_column: { type: 'string' },
+              file_name: { type: 'string' },
+              file_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+              mean_before: { type: 'number' },
+              mean_after: { type: 'number' },
               mean_difference_after_minus_before: { type: 'number' },
               mean_difference_ci: { type: 'array', items: { type: ['number', 'null'] }, minItems: 2, maxItems: 2 },
               confidence_level: { type: 'number' },
+              statistic: { type: ['number', 'null'] },
+              degrees_of_freedom: { type: ['number', 'null'] },
               p_value: { type: ['number', 'null'] },
               effect_size_name: { type: 'string' },
               effect_size: { type: ['number', 'null'] },
+              alpha: { type: 'number' },
+              n_rows: { type: 'integer' },
               n_before: { type: 'integer' },
               n_after: { type: 'integer' },
+              n_complete_pairs: { type: ['integer', 'null'] },
+              missing_before: { type: 'integer' },
+              missing_after: { type: 'integer' },
+              dropped_incomplete_pairs: { type: ['integer', 'null'] },
+              dropped_before: { type: 'integer' },
+              dropped_after: { type: 'integer' },
+              excluded_record_count: { type: 'integer' },
+              exclusion_log_artifact: { type: 'string' },
+              exclusion_log_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+              exclusion_preview: {
+                type: 'array', maxItems: 20,
+                items: {
+                  type: 'object',
+                  properties: {
+                    data_row_number: { type: 'integer' },
+                    missing_columns: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 2 },
+                    reason: { enum: ['incomplete_pair', 'missing_measurement'] },
+                  },
+                  required: ['data_row_number', 'missing_columns', 'reason'],
+                  additionalProperties: false,
+                },
+              },
+              notes: { type: 'array', items: { type: 'string' } },
+              provenance: {
+                type: 'object',
+                properties: {
+                  plugin_version: { type: 'string' },
+                  plugin_tree_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+                  runner_script_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+                  plugin_manifest_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+                  statistical_policy_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+                  rule_register_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+                  skill_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+                },
+                required: ['plugin_version', 'plugin_tree_sha256', 'runner_script_sha256', 'plugin_manifest_sha256', 'statistical_policy_sha256', 'rule_register_sha256', 'skill_sha256'],
+                additionalProperties: false,
+              },
             },
-            required: ['method_id', 'mean_difference_after_minus_before', 'mean_difference_ci', 'confidence_level', 'p_value', 'effect_size_name', 'effect_size', 'n_before', 'n_after'],
+            required: ['design', 'method_id', 'before_column', 'after_column', 'file_name', 'file_sha256', 'mean_before', 'mean_after', 'mean_difference_after_minus_before', 'mean_difference_ci', 'confidence_level', 'statistic', 'degrees_of_freedom', 'p_value', 'effect_size_name', 'effect_size', 'alpha', 'n_rows', 'n_before', 'n_after', 'n_complete_pairs', 'missing_before', 'missing_after', 'dropped_incomplete_pairs', 'dropped_before', 'dropped_after', 'excluded_record_count', 'exclusion_log_artifact', 'exclusion_log_sha256', 'exclusion_preview', 'notes', 'provenance'],
             additionalProperties: false,
           },
         ],
@@ -237,15 +325,18 @@ const SERVICE_SCHEMA = {
             properties: {
               category: { enum: ['meaningful_improvement_supported', 'no_meaningful_improvement_detected', 'not_enough_evidence'] },
               summary: { type: 'string' },
+              reasons: { type: 'array', items: { type: 'string' } },
+              limitations: { type: 'array', items: { type: 'string' } },
+              next_step: { type: 'string' },
               saved_at: { type: 'string' },
             },
-            required: ['category', 'summary', 'saved_at'],
+            required: ['category', 'summary', 'reasons', 'limitations', 'next_step', 'saved_at'],
             additionalProperties: false,
           },
         ],
       },
     },
-    required: ['run_id', 'profile', 'request', 'analysis', 'verdict'],
+    required: ['run_id', 'state', 'profile', 'request', 'analysis', 'verdict'],
     additionalProperties: false,
   },
 };

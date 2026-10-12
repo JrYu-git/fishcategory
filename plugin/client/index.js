@@ -53,7 +53,7 @@ function EvidenceInterval({ analysis, request }) {
 
   return h('div', { className: 'rea-interval-card' },
     h('div', { className: 'rea-interval-heading' },
-      h('span', null, '均值变化的置信区间'),
+      h('span', null, analysis.design === 'paired' ? '配对均值变化的置信区间' : '两组均值差的置信区间'),
       h('strong', null, Math.round(analysis.confidence_level * 100) + '% CI'),
     ),
     h('div', { className: 'rea-interval-track', role: 'img', 'aria-label': '置信区间 ' + numberText(low) + ' 至 ' + numberText(high) + unit },
@@ -79,9 +79,16 @@ function AdjudicationPanel({ services, label }) {
   const [snapshot, setSnapshot] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const queryGenerationRef = useRef(0);
+
+  useEffect(() => () => { queryGenerationRef.current += 1; }, []);
 
   async function loadSnapshot(event) {
     event?.preventDefault?.();
+    const queryGeneration = ++queryGenerationRef.current;
+    setSnapshot(null);
+    setError('');
+    setLoading(false);
     const requestedId = runId.trim();
     if (!requestedId) {
       setError('请输入 profile_data 返回的 run_id。');
@@ -97,15 +104,16 @@ function AdjudicationPanel({ services, label }) {
     }
 
     setLoading(true);
-    setError('');
     try {
       const result = await services.call(SERVICE, { run_id: requestedId });
+      if (queryGeneration !== queryGenerationRef.current) return;
       setSnapshot(result);
     } catch (loadError) {
+      if (queryGeneration !== queryGenerationRef.current) return;
       const message = loadError && typeof loadError.message === 'string' ? loadError.message.slice(0, 300) : '';
       setError(message ? '读取失败：' + message : '读取失败。请确认插件和只读服务已启用，并检查 run_id。');
     } finally {
-      setLoading(false);
+      if (queryGeneration === queryGenerationRef.current) setLoading(false);
     }
   }
 
@@ -114,6 +122,15 @@ function AdjudicationPanel({ services, label }) {
   const analysis = snapshot?.analysis;
   const verdict = snapshot?.verdict;
   const category = verdict?.category;
+  const stateLabel = ({
+    not_found: '未找到该运行',
+    incomplete: '运行记录不完整',
+    profiled: '画像已保存，待确认计划',
+    planned: '计划已保存，待统计',
+    analyzed: '统计已完成，待裁决',
+    complete: '裁决已保存',
+  })[snapshot?.state] ?? '尚未载入运行';
+  const paired = profile?.design === 'paired';
   const statusClass = category === 'meaningful_improvement_supported'
     ? 'rea-status-positive'
     : category === 'no_meaningful_improvement_detected'
@@ -172,7 +189,7 @@ function AdjudicationPanel({ services, label }) {
         h('span', null, '证据裁决'),
       ),
     ) : null,
-    snapshot && !profile ? h('p', { className: 'rea-muted rea-note-card' }, '此运行尚无数据画像。请确认 run_id 对应的是一次成功的 profile_data 结果。') : null,
+    snapshot ? h('p', { className: 'rea-muted rea-note-card' }, stateLabel + (snapshot.state === 'incomplete' ? '：可能是写入中断或数据画像产物缺失。' : '')) : null,
     profile ? h('section', { className: 'rea-result-section' },
       h('div', { className: 'rea-section-heading' },
         h('span', { className: 'rea-step-index' }, '02'),
@@ -184,8 +201,13 @@ function AdjudicationPanel({ services, label }) {
       ),
       h('div', { className: 'rea-metric-grid' },
         h('div', { className: 'rea-metric-tile' }, h('span', null, '数据行数'), h('strong', null, valueText(profile.row_count))),
-        h('div', { className: 'rea-metric-tile' }, h('span', null, '完整配对'), h('strong', null, valueText(profile.complete_pair_count))),
-        h('div', { className: 'rea-metric-tile' }, h('span', null, '缺失值'), h('strong', null, valueText((profile.before_missing_count ?? 0) + (profile.after_missing_count ?? 0)))),
+        h('div', { className: 'rea-metric-tile' }, h('span', null, paired ? '完整配对' : '有效样本（两组）'), h('strong', null, paired ? valueText(profile.complete_pair_count) : `${valueText(profile.available_before_count)} / ${valueText(profile.available_after_count)}`)),
+        h('div', { className: 'rea-metric-tile' }, h('span', null, '缺失测量值'), h('strong', null, valueText((profile.before_missing_count ?? 0) + (profile.after_missing_count ?? 0)))),
+      ),
+      h('div', { className: 'rea-result-facts' },
+        h(CountLine, { label: '研究设计', value: paired ? '配对样本' : '独立样本（Welch）' }),
+        h(CountLine, { label: paired ? '测量时间点' : '比较组别', value: `${profile.before_column} → ${profile.after_column}` }),
+        paired ? h(CountLine, { label: '配对依据', value: profile.pairing_key ? `ID 列：${profile.pairing_key}` : '用户确认行顺序' }) : null,
       ),
       profile.issues?.length ? h('ul', { className: 'rea-notes' }, profile.issues.map((item, index) => h('li', { key: 'issue-' + index }, item))) : null,
       profile.warnings?.length ? h('ul', { className: 'rea-notes rea-warnings' }, profile.warnings.map((item, index) => h('li', { key: 'warning-' + index }, item))) : null,
@@ -196,21 +218,36 @@ function AdjudicationPanel({ services, label }) {
         h('span', { className: 'rea-step-index' }, '03'),
         h('div', null,
           h('h3', null, request?.outcome_name || '统计分析'),
-          h('p', null, analysis.method_id === 'paired_t_test_mean_difference_v1' ? '配对 t 检验' : 'Welch 独立样本 t 检验'),
+          h('p', null, analysis.design === 'paired' ? '配对 t 检验' : 'Welch 独立样本 t 检验'),
         ),
       ),
       h('div', { className: 'rea-estimate-card' },
-        h('span', null, '平均变化 · 后测 − 前测'),
+        h('span', null, (analysis.design === 'paired' ? '配对平均变化' : '组间均值差') + ` · ${analysis.after_column} − ${analysis.before_column}`),
         h('strong', null, (analysis.mean_difference_after_minus_before > 0 ? '+' : '') + numberText(analysis.mean_difference_after_minus_before, 2)),
         h('small', null, request?.outcome_unit || '原始量纲'),
       ),
       h(EvidenceInterval, { analysis, request }),
       h('div', { className: 'rea-result-facts' },
-        h(CountLine, { label: '样本量', value: valueText(analysis.n_before) + ' / ' + valueText(analysis.n_after) }),
+        h(CountLine, { label: '样本量（前/后或组1/组2）', value: valueText(analysis.n_before) + ' / ' + valueText(analysis.n_after) }),
+        paired ? h(CountLine, { label: '完整配对', value: valueText(analysis.n_complete_pairs) }) : null,
+        h(CountLine, { label: '分析均值（前/后或组1/组2）', value: `${numberText(analysis.mean_before, 2)} / ${numberText(analysis.mean_after, 2)}` }),
+        h(CountLine, { label: '统计量 / 自由度', value: `${numberText(analysis.statistic, 3)} / ${numberText(analysis.degrees_of_freedom, 2)}` }),
         h(CountLine, { label: '双侧 p 值', value: typeof analysis.p_value === 'number' && analysis.p_value < 0.001 ? '< 0.001' : numberText(analysis.p_value, 4) }),
         h(CountLine, { label: analysis.effect_size_name, value: numberText(analysis.effect_size, 3) }),
+        h(CountLine, { label: '显著性水平 α', value: numberText(analysis.alpha, 3) }),
+        h(CountLine, { label: '缺失测量（前/后或组1/组2）', value: `${analysis.missing_before} / ${analysis.missing_after}` }),
+        h(CountLine, { label: paired ? '排除配对行' : '含未纳入测量的记录行', value: analysis.excluded_record_count }),
+        request ? h(CountLine, { label: '缺失值排除已授权', value: request.allow_incomplete_cases ? '是' : '否' }) : null,
         request ? h(CountLine, { label: '阈值预先确定', value: request.threshold_predeclared ? '是' : '否' }) : null,
       ),
+      analysis.notes?.length ? h('ul', { className: 'rea-notes rea-warnings' }, analysis.notes.map((item, index) => h('li', { key: 'analysis-note-' + index }, item))) : null,
+      analysis.excluded_record_count > 0 ? h('div', { className: 'rea-note-card' },
+        h('strong', null, '排除记录审计'),
+        h('p', null, `已记录 ${analysis.excluded_record_count} 条缺失测量记录；完整清单：${analysis.exclusion_log_artifact}（SHA-256 ${analysis.exclusion_log_sha256.slice(0, 12)}…）。`),
+        analysis.exclusion_preview?.length ? h('ul', { className: 'rea-notes' }, analysis.exclusion_preview.map((row) => h('li', { key: 'excluded-' + row.data_row_number }, `数据行 ${row.data_row_number}：缺失 ${row.missing_columns.join('、')}；${row.reason === 'incomplete_pair' ? '整对排除' : '对应组测量排除'}`))) : null,
+        analysis.excluded_record_count > analysis.exclusion_preview.length ? h('p', { className: 'rea-muted' }, `界面仅预览前 ${analysis.exclusion_preview.length} 条；文件包含完整清单。`) : null,
+      ) : null,
+      h('p', { className: 'rea-muted' }, `复现信息：插件 ${analysis.provenance.plugin_version}；统计脚本 SHA-256 ${analysis.provenance.runner_script_sha256.slice(0, 12)}…；输入文件 ${analysis.file_name}（SHA-256 ${analysis.file_sha256.slice(0, 12)}…）。`),
     ) : null,
     verdict ? h('section', { className: 'rea-verdict-card ' + statusClass },
       h('div', { className: 'rea-verdict-topline' },
@@ -219,6 +256,9 @@ function AdjudicationPanel({ services, label }) {
       ),
       h('h3', null, verdictLabel(verdict.category)),
       h('p', null, verdict.summary),
+      verdict.reasons?.length ? h('div', null, h('strong', null, '裁决依据'), h('ul', { className: 'rea-notes' }, verdict.reasons.map((item, index) => h('li', { key: 'reason-' + index }, item)))) : null,
+      verdict.limitations?.length ? h('div', null, h('strong', null, '局限'), h('ul', { className: 'rea-notes rea-warnings' }, verdict.limitations.map((item, index) => h('li', { key: 'limit-' + index }, item)))) : null,
+      verdict.next_step ? h('p', null, h('strong', null, '下一步：'), verdict.next_step) : null,
     ) : snapshot && analysis ? h('section', { className: 'rea-verdict-card rea-status-pending' },
       h('div', { className: 'rea-verdict-topline' },
         h('span', { className: 'rea-step-index' }, '04'),

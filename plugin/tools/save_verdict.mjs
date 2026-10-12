@@ -6,6 +6,7 @@ import {
   writeJsonArtifact,
 } from '../lib/workspace.mjs';
 import { validateAnalysisResult } from '../lib/analysis-result.mjs';
+import { readVerifiedExclusionLog } from '../lib/exclusions.mjs';
 
 function validateArgs(args) {
   if (!args || typeof args !== 'object') throw new TypeError('Tool arguments must be an object.');
@@ -78,6 +79,7 @@ export async function saveVerdict(args, { workspaceRoot } = {}) {
   }
 
   validateAnalysisResult(analysis, { runId: args.run_id, request, profile, inputSummary });
+  await readVerifiedExclusionLog(run.runDirectory, analysis);
   checkMechanicalRule(args.category, analysis, request);
 
   const analysisBytes = await readFile(`${run.runDirectory}/analysis.json`);

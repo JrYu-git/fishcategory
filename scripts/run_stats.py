@@ -14,6 +14,7 @@ from scipy import stats
 
 
 VERSION = "0.2.0"
+MAX_CSV_ROWS = 250_000
 MISSING_TOKENS = {"", "na", "n/a", "n.a.", "null", "none", "nan", "missing", "unknown", "."}
 
 
@@ -81,7 +82,11 @@ def run(args):
             keep_default_na=False,
             encoding="utf-8-sig",
             on_bad_lines="error",
+            skip_blank_lines=True,
+            nrows=MAX_CSV_ROWS + 1,
         )
+        if len(frame) > MAX_CSV_ROWS:
+            raise ValueError(f"CSV exceeds the {MAX_CSV_ROWS:,} data-row limit.")
         frame.columns = [str(name).strip() for name in frame.columns]
         if frame.empty and len(frame.columns) == 0:
             raise ValueError("CSV has no header or data rows.")

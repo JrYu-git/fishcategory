@@ -5,6 +5,7 @@ const REQUIRED_FIELDS = [
   'statistic', 'degrees_of_freedom', 'p_value', 'effect_size_name', 'effect_size', 'alpha', 'missing_before',
   'missing_after', 'dropped_incomplete_pairs', 'dropped_before', 'dropped_after', 'non_numeric_before',
   'non_numeric_after', 'notes', 'run_id', 'file_name', 'file_sha256', 'analysis_request', 'analyzed_at',
+  'excluded_record_count', 'exclusion_log_file', 'exclusion_log_sha256', 'provenance',
 ];
 const ALLOWED_FIELDS = new Set(REQUIRED_FIELDS);
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
@@ -43,8 +44,14 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(result.run_id)) invalid('run_id is not a UUID.');
   if (!/^[0-9a-f]{64}$/u.test(result.file_sha256)) invalid('file_sha256 is not a SHA-256 digest.');
   if (!Number.isFinite(Date.parse(result.analyzed_at))) invalid('analyzed_at is not a valid date-time.');
+  if (result.exclusion_log_file !== 'exclusion-log.json' || !/^[0-9a-f]{64}$/u.test(result.exclusion_log_sha256)) invalid('exclusion-log metadata is invalid.');
+  const provenanceFields = ['plugin_version', 'plugin_tree_sha256', 'runner_script_sha256', 'plugin_manifest_sha256', 'statistical_policy_sha256', 'rule_register_sha256', 'skill_sha256'];
+  if (!result.provenance || typeof result.provenance !== 'object' || Array.isArray(result.provenance)) invalid('provenance must be an object.');
+  if (!sameJson(Object.keys(result.provenance).sort(), [...provenanceFields].sort())) invalid('provenance fields are missing or unexpected.');
+  if (typeof result.provenance.plugin_version !== 'string' || !/^\d+\.\d+\.\d+$/u.test(result.provenance.plugin_version)) invalid('provenance plugin_version is invalid.');
+  for (const field of provenanceFields.slice(1)) if (!/^[0-9a-f]{64}$/u.test(result.provenance[field])) invalid(`provenance ${field} is not a SHA-256 digest.`);
 
-  for (const field of ['n_rows', 'missing_before', 'missing_after', 'dropped_before', 'dropped_after', 'non_numeric_before', 'non_numeric_after']) requireCount(result[field], field);
+  for (const field of ['n_rows', 'missing_before', 'missing_after', 'dropped_before', 'dropped_after', 'non_numeric_before', 'non_numeric_after', 'excluded_record_count']) requireCount(result[field], field);
   requireCount(result.n_before, 'n_before', 2);
   requireCount(result.n_after, 'n_after', 2);
   for (const field of ['mean_before', 'mean_after', 'mean_difference_after_minus_before', 'confidence_level', 'alpha']) {
@@ -95,12 +102,14 @@ export function validateAnalysisResult(result, { runId, request, profile, inputS
       if (result.dropped_incomplete_pairs !== profile.dropped_incomplete_pairs || result.dropped_before !== profile.dropped_incomplete_pairs || result.dropped_after !== profile.dropped_incomplete_pairs) invalid('paired exclusion counts differ from the profile.');
       if (result.n_rows !== result.n_complete_pairs + result.dropped_incomplete_pairs) invalid('paired included and excluded counts do not sum to the profiled row count.');
       if (result.dropped_incomplete_pairs < Math.max(result.missing_before, result.missing_after) || result.dropped_incomplete_pairs > result.missing_before + result.missing_after) invalid('paired missing-value and excluded-pair counts are inconsistent.');
+      if (result.excluded_record_count !== result.dropped_incomplete_pairs) invalid('paired exclusion-log count does not match dropped pairs.');
       if (result.degrees_of_freedom !== result.n_complete_pairs - 1) invalid('paired degrees of freedom do not match the number of complete pairs.');
     } else {
       if (result.n_complete_pairs !== null || result.dropped_incomplete_pairs !== null) invalid('independent results must not report paired counts.');
       if (result.n_before !== profile.available_before_count || result.n_after !== profile.available_after_count) invalid('independent sample counts differ from the profile.');
       if (result.dropped_before !== profile.before_missing_count || result.dropped_after !== profile.after_missing_count) invalid('independent exclusion counts differ from the profile.');
       if (result.n_before + result.dropped_before !== result.n_rows || result.n_after + result.dropped_after !== result.n_rows) invalid('independent included and excluded counts do not match the profiled row count.');
+      if (result.excluded_record_count < Math.max(result.missing_before, result.missing_after) || result.excluded_record_count > result.missing_before + result.missing_after) invalid('independent exclusion-log count is inconsistent with missing-value counts.');
     }
     const differenceTolerance = 1e-9 * Math.max(1, Math.abs(result.mean_difference_after_minus_before), Math.abs(result.mean_before), Math.abs(result.mean_after));
     if (Math.abs((result.mean_after - result.mean_before) - result.mean_difference_after_minus_before) > differenceTolerance) invalid('mean difference does not match the reported means.');

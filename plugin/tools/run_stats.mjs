@@ -10,6 +10,8 @@ import {
   writeJsonArtifact,
 } from '../lib/workspace.mjs';
 import { validateAnalysisResult } from '../lib/analysis-result.mjs';
+import { buildExclusionLog, saveExclusionLog, readVerifiedExclusionLog } from '../lib/exclusions.mjs';
+import { createAnalysisProvenance } from '../lib/provenance.mjs';
 
 const DEFAULT_SCRIPT_PATH = fileURLToPath(new URL('../../scripts/run_stats.py', import.meta.url));
 const SCRIPT_PATH = process.env.RESEARCH_EVIDENCE_STATS_SCRIPT
@@ -62,7 +64,7 @@ function runPython(executable, parameters, inputBytes, cwd) {
     child.on('close', (code, signal) => {
       const result = { stdout: Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8') };
       if (code === 0) settleResolve(result);
-      else settleReject(Object.assign(new Error(`Statistical runner exited with code ${code ?? signal ?? 'unknown'}.`), { code, ...result }));
+      else settleReject(Object.assign(new Error(`Statistical runner exited with code ${code ?? signal ?? 'unknown'}.`), { runnerCode: code, signal, code: 'RUNNER_EXIT', ...result }));
     });
     child.stdin.end(inputBytes);
   });
@@ -109,13 +111,6 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     throw new Error('The data profile reports data-quality issues. Correct the CSV and create a new profile before running statistics.');
   }
 
-  const file = await resolveWorkspaceCsv(request.file_path, run.root);
-  const { bytes } = await readUtf8File(file.absolutePath);
-  const currentHash = sha256(bytes);
-  if (currentHash !== inputSummary.file_sha256) {
-    throw new Error('The CSV changed after profiling. Create a new data profile before running statistics.');
-  }
-
   let existing = null;
   try {
     existing = await readJsonArtifact(run.runDirectory, 'analysis.json');
@@ -123,23 +118,38 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     if (error?.code !== 'ENOENT') throw error;
   }
   if (existing) {
-    if (existing.file_sha256 !== currentHash || !sameRequest(existing.analysis_request, request)) {
+    if (existing.file_sha256 !== inputSummary.file_sha256 || !sameRequest(existing.analysis_request, request)) {
       throw new Error('A different analysis is already saved for this run. Create a new profile run instead of overwriting it.');
     }
     validateAnalysisResult(existing, { runId: args.run_id, request, profile, inputSummary });
-    return { ...existing, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: true };
+    await readVerifiedExclusionLog(run.runDirectory, existing);
+    return { ...existing, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: true, source_file_reverified: false };
   }
 
+  const file = await resolveWorkspaceCsv(request.file_path, run.root);
+  const { bytes, text } = await readUtf8File(file.absolutePath);
+  const currentHash = sha256(bytes);
+  if (currentHash !== inputSummary.file_sha256) {
+    throw new Error('The CSV changed after profiling. Create a new data profile before running statistics.');
+  }
+  const exclusionLog = buildExclusionLog(text, {
+    runId: args.run_id,
+    fileSha256: currentHash,
+    design: request.design,
+    beforeColumn: request.before_column,
+    afterColumn: request.after_column,
+  });
+  if (exclusionLog.row_count !== profile.row_count) throw new Error('The exclusion-log parser disagrees with the saved data profile. Re-profile the CSV before analysis.');
   const executable = pythonExecutable ?? process.env.RESEARCH_EVIDENCE_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
   const parameters = [
     SCRIPT_PATH,
     '-',
-    '--before', request.before_column,
-    '--after', request.after_column,
+    `--before=${request.before_column}`,
+    `--after=${request.after_column}`,
     '--design', request.design,
     '--alpha', String(request.alpha),
   ];
-  if (request.pairing_key) parameters.push('--pairing-key', request.pairing_key);
+  if (request.pairing_key) parameters.push(`--pairing-key=${request.pairing_key}`);
   if (request.row_order_confirmed) parameters.push('--row-order-confirmed');
   if (request.allow_incomplete_cases) parameters.push('--allow-incomplete-cases');
 
@@ -148,18 +158,35 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     ({ stdout } = await runPython(executable, parameters, bytes, run.root));
   } catch (error) {
     const result = parseToolJson(error?.stdout);
-    if (result?.error) throw new Error(result.error);
-    const reason = error?.code === 'ENOENT'
-      ? 'Python was not found. Install Python and the packages in requirements.txt, or set RESEARCH_EVIDENCE_PYTHON to the Python executable.'
-      : 'The statistical runner failed. Check that Python and the packages in requirements.txt are available.';
-    throw new Error(reason);
+    if (result?.error) {
+      const runnerMessage = typeof result.error === 'string' ? result.error : result.error.message;
+      const runnerCode = typeof result.error === 'object' ? result.error.code : 'DATA';
+      throw Object.assign(new Error(String(runnerMessage ?? 'The runner rejected the CSV or analysis parameters.')), { code: runnerCode || 'DATA' });
+    }
+    if (error?.code === 'ENOENT') {
+      throw Object.assign(new Error('Python was not found. Check the bundled Python path or RESEARCH_EVIDENCE_PYTHON setting.'), { code: 'DEPENDENCY' });
+    }
+    if (error?.code === 'ETIMEDOUT') {
+      throw Object.assign(new Error('Statistical analysis exceeded the 30-second limit. Reduce the CSV size or retry on a faster machine.'), { code: 'RUNNER_TIMEOUT' });
+    }
+    if (error?.code === 'MAX_BUFFER') {
+      throw Object.assign(new Error('The statistical runner exceeded the supported output size. Check the CSV row limit and retry.'), { code: 'RUNNER_OUTPUT_LIMIT' });
+    }
+    if (error?.code === 'RUNNER_EXIT' && /ModuleNotFoundError|ImportError|No module named/u.test(error?.stderr ?? '')) {
+      throw Object.assign(new Error('A Python statistical dependency is unavailable. Restore the bundled environment or configure the required packages.'), { code: 'DEPENDENCY' });
+    }
+    throw Object.assign(new Error(`The statistical runner failed (${error?.runnerCode ?? error?.signal ?? 'unknown exit'}). Check the bundled Python and statistical dependencies.`), { code: 'RUNNER_FAILED' });
   }
 
   const computed = parseToolJson(stdout);
   if (!computed || typeof computed !== 'object' || computed.error) {
-    throw new Error(computed?.error ?? 'The statistical runner returned invalid JSON.');
+    const runnerMessage = typeof computed?.error === 'string' ? computed.error : computed?.error?.message;
+    const runnerCode = typeof computed?.error === 'object' ? computed.error.code : 'INVALID_RUNNER_OUTPUT';
+    throw Object.assign(new Error(String(runnerMessage ?? 'The statistical runner returned invalid JSON.')), { code: runnerCode || 'INVALID_RUNNER_OUTPUT' });
   }
 
+  const exclusionArtifact = await saveExclusionLog(run.runDirectory, exclusionLog);
+  const provenance = await createAnalysisProvenance(SCRIPT_PATH);
   const analysis = {
     ...computed,
     run_id: args.run_id,
@@ -167,9 +194,14 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     file_sha256: currentHash,
     analysis_request: request,
     analyzed_at: new Date().toISOString(),
+    excluded_record_count: exclusionArtifact.excludedRecordCount,
+    exclusion_log_file: exclusionArtifact.file,
+    exclusion_log_sha256: exclusionArtifact.sha256,
+    provenance,
   };
 
   validateAnalysisResult(analysis, { runId: args.run_id, request, profile, inputSummary });
+  await readVerifiedExclusionLog(run.runDirectory, analysis);
 
   try {
     await writeJsonArtifact(run.runDirectory, 'analysis.json', analysis);
@@ -179,6 +211,7 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     const saved = await readJsonArtifact(run.runDirectory, 'analysis.json');
     if (saved.file_sha256 !== currentHash || !sameRequest(saved.analysis_request, request)) throw error;
     validateAnalysisResult(saved, { runId: args.run_id, request, profile, inputSummary });
+    await readVerifiedExclusionLog(run.runDirectory, saved);
     return { ...saved, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: true };
   }
 }

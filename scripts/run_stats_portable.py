@@ -9,6 +9,8 @@ import math
 import sys
 
 VERSION = "0.2.0-portable"
+MAX_CSV_ROWS = 250_000
+MAX_CSV_FIELD_CHARS = 25 * 1024 * 1024
 MISSING_TOKENS = {"", "na", "n/a", "n.a.", "null", "none", "nan", "missing", "unknown", "."}
 BETA_EPSILON = 3.0e-14
 BETA_MAX_ITERATIONS = 300
@@ -134,19 +136,23 @@ def read_frame(source):
         text = open(source, "r", encoding="utf-8-sig", newline="")
         close_text = True
     try:
+        csv.field_size_limit(MAX_CSV_FIELD_CHARS)
         reader = csv.reader(text, strict=True)
-        try:
-            headers = [str(name).strip() for name in next(reader)]
-        except StopIteration:
-            raise ValueError("CSV has no header or data rows.")
+        headers = None
+        for candidate in reader:
+            if candidate:  # Match parseCsv: ignore physical blank lines before the header.
+                headers = [str(name).strip() for name in candidate]
+                break
         if not headers:
             raise ValueError("CSV has no header or data rows.")
         rows = []
         for row in reader:
-            if not row:
+            if not row:  # A physical blank line is not a CSV observation.
                 continue
             if len(row) != len(headers):
                 raise ValueError("CSV data row has a different number of cells than the header.")
+            if len(rows) >= MAX_CSV_ROWS:
+                raise ValueError(f"CSV exceeds the {MAX_CSV_ROWS:,} data-row limit.")
             rows.append([str(cell) for cell in row])
         return headers, rows
     finally:
