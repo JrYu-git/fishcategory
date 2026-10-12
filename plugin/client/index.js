@@ -3,6 +3,8 @@ import { createElement as h, useEffect, useRef, useState } from 'react';
 const UPLOAD_SERVICE = 'evidence.uploadcsv';
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 let stagedCsvFile = null;
+let uploadedCsvAttachment = null;
+let uploadedCsvSessionId = null;
 
 function AdjudicationPanel({ services, label, sessionId }) {
   const noSessionMessage = '当前没有活动对话。工作台由启动程序在独立网页中打开；如果已关闭，请重新运行 start.bat。';
@@ -129,11 +131,14 @@ function removePromptInstruction(insertion) {
 }
 
 function CsvUploadAttachment({ commands, sessionId }) {
-  const [attachment, setAttachment] = useState(null);
+  const [attachment, setAttachmentState] = useState(() => (
+    sessionId && uploadedCsvSessionId === sessionId ? uploadedCsvAttachment : null
+  ));
   const [pendingFile, setPendingFileState] = useState(() => stagedCsvFile);
   const [sourceEncoding, setSourceEncoding] = useState('utf-8');
   const [selectedBefore, setSelectedBefore] = useState('');
   const [selectedAfter, setSelectedAfter] = useState('');
+  const [promptReferenceMissing, setPromptReferenceMissing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(null);
   const [dragging, setDragging] = useState(false);
@@ -142,11 +147,15 @@ function CsvUploadAttachment({ commands, sessionId }) {
   const uploaderRef = useRef(null);
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
+  function setAttachment(value) {
+    uploadedCsvAttachment = value;
+    uploadedCsvSessionId = value && sessionIdRef.current ? sessionIdRef.current : null;
+    setAttachmentState(value);
+  }
   const previousSessionIdRef = useRef(sessionId);
   const uploadInFlightRef = useRef(false);
   const activeReaderRef = useRef(null);
   const lifecycleRef = useRef(true);
-  const suppressPromptLifecycleRef = useRef(false);
 
   function setPendingFile(file) {
     stagedCsvFile = file;
@@ -186,17 +195,16 @@ function CsvUploadAttachment({ commands, sessionId }) {
 
   useEffect(() => {
     const prompt = document.getElementById('prompt');
-    const instruction = attachment?.promptInstruction;
-    if (!prompt || !instruction) return undefined;
+    if (!prompt || !attachment) {
+      setPromptReferenceMissing(false);
+      return undefined;
+    }
     const onInput = () => {
-      if (suppressPromptLifecycleRef.current) return;
-      if (!prompt.value.includes(instruction.line)) {
-        if (lastUploadPromptInstruction === instruction) lastUploadPromptInstruction = null;
-        setAttachment(null);
-        setSelectedBefore('');
-        setSelectedAfter('');
-      }
+      const hasReference = prompt.value.includes(attachment.relative_path);
+      setPromptReferenceMissing(!hasReference);
+      if (!hasReference && lastUploadPromptInstruction === attachment.promptInstruction) lastUploadPromptInstruction = null;
     };
+    onInput();
     prompt.addEventListener('input', onInput);
     return () => prompt.removeEventListener('input', onInput);
   }, [attachment]);
@@ -205,16 +213,24 @@ function CsvUploadAttachment({ commands, sessionId }) {
     setSelectedBefore(before);
     setSelectedAfter(after);
     if (!attachment || !before || !after || before === after) return;
-    suppressPromptLifecycleRef.current = true;
-    let promptInstruction;
-    try {
-      removePromptInstruction(attachment.promptInstruction);
-      promptInstruction = appendFilePathToPrompt(attachment.relative_path, sessionIdRef.current, { before, after });
-    } finally {
-      suppressPromptLifecycleRef.current = false;
-    }
+    removePromptInstruction(attachment.promptInstruction);
+    const promptInstruction = appendFilePathToPrompt(attachment.relative_path, sessionIdRef.current, { before, after });
     if (promptInstruction) lastUploadPromptInstruction = promptInstruction;
     setAttachment({ ...attachment, promptInstruction });
+    setPromptReferenceMissing(false);
+  }
+
+  function restorePromptReference() {
+    if (!attachment) return;
+    const promptInstruction = appendFilePathToPrompt(attachment.relative_path, sessionIdRef.current, {
+      before: selectedBefore,
+      after: selectedAfter,
+    });
+    if (promptInstruction) {
+      lastUploadPromptInstruction = promptInstruction;
+      setAttachment({ ...attachment, promptInstruction });
+      setPromptReferenceMissing(false);
+    }
   }
 
   async function uploadFile(file) {
@@ -277,6 +293,7 @@ function CsvUploadAttachment({ commands, sessionId }) {
       setAttachment({ ...result, promptInstruction });
       setSelectedBefore('');
       setSelectedAfter('');
+      setPromptReferenceMissing(false);
       setError('');
     } catch (uploadError) {
       if (!lifecycleRef.current) return;
@@ -391,6 +408,7 @@ function CsvUploadAttachment({ commands, sessionId }) {
           setAttachment(null);
           setSelectedBefore('');
           setSelectedAfter('');
+          setPromptReferenceMissing(false);
           setError('');
         },
         'aria-label': '从当前消息移除文件引用',
@@ -442,6 +460,10 @@ function CsvUploadAttachment({ commands, sessionId }) {
         )),
       ) : null,
       selectedBefore && selectedAfter && selectedBefore === selectedAfter ? h('p', { className: 'rea-upload-error' }, '两列不能相同。') : null,
+    ) : null,
+    attachment && promptReferenceMissing ? h('p', { className: 'rea-prompt-reference-warning', role: 'status' },
+      'CSV 仍已上传；当前提示词里没有文件路径。',
+      h('button', { type: 'button', onClick: restorePromptReference }, '将 CSV 路径加回提示词'),
     ) : null,
     error ? h('p', { className: 'rea-upload-error', role: 'alert' }, error) : null,
   );
