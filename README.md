@@ -8,8 +8,15 @@
 - `save_analysis_request` 把用户确认的主要指标、单位、实际意义阈值、方向、阈值预先确定状态、缺失政策和 alpha 独立保存。
 - `run_stats` 按已保存请求运行配对 t 检验或 Welch 独立样本 t 检验。源码默认使用 `scripts/run_stats.py` 和 `requirements.txt`；Windows 自包含包通过 `RESEARCH_EVIDENCE_STATS_SCRIPT` 选择 `scripts/run_stats_portable.py`，用 Python 标准库计算相同方法。
 - `save_verdict` 保存三档裁决，检查置信区间与记录阈值的机械关系，并拒绝对退化结果作肯定裁决。
-- 浏览器工作台面板通过只读 `services.query` 展示数据画像、统计区间、p 值、效应量和已保存裁决。面板只接受运行 ID 查询，不提供写入操作，也不替换内置导航侧栏。
+- 对话框支持拖入 UTF-8 CSV，或通过文件选择器上传；文件保存到当前会话工作区的 `uploads/`，并把相对路径放入输入框。上传通过显式的 `services.effect` 执行，AGH 会先请求用户确认。浏览器拖放仅限 4 MB；工作区内手动放置的 CSV 仍可使用工具支持的 25 MB 上限。
 
+### 对话框 CSV 上传
+
+- 将一个 UTF-8 编码的 `.csv` 文件拖到聊天输入框，或选择文件。上传完成后，文件名会显示在输入框附近，工作区相对路径会自动附加到提示词；检查提示词后发送即可。
+- 文件保存到当前会话工作区的 `uploads/`，使用唯一文件名避免覆盖。只允许 CSV，单文件最大 4 MB；更大的文件可自行复制到工作区，再按相对路径引用（分析工具上限为 25 MB）。
+- 上传前 AGH 会弹出一次确认，说明插件要把文件保存到当前工作区。这是本机插件效果调用的确认步骤。
+- 文件必须是 UTF-8 文本。GBK/ANSI 文件请先在表格软件中另存为 UTF-8 CSV。
+- 移除输入框中的文件标签只会移除当前消息里的引用，不会删除已上传到工作区的文件。
 数据画像的 `ready_for_analysis` 只反映数据质量。缺失测量由画像计数和警告；完整案例排除的批准保存在分析请求中，最终由 Python 统计脚本执行门控，默认拒绝排除。阈值是否预先确定会记录在请求警告中，由 Agent 按 Skill 判断如何解释，不会被工具当作硬性拦截。
 
 这是窄范围的 MVP，不处理复杂重复测量、多指标校正、缺失机制建模、稳健/非参数检验、因果推断或等效性检验。流程不能替代领域统计人员对实验设计和模型假设的审查。
@@ -30,7 +37,7 @@
 
 ## Agnes Harness 接入
 
-当前代码按 AGH 后端插件、前端模块与服务文档接入：[插件开发](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/develop/plugins.zh-CN.md)、[后端工具](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/develop/backend.zh-CN.md)、[前后端服务](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/develop/fullstack.zh-CN.md)和[前端模块](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/develop/frontend.zh-CN.md)。`package.json` 用同一行 ID 绑定后端插件和浏览器描述；后端通过 `ctx.extension().registerTool()` 注册工具、`ctx.services.register()` 注册只读查询服务。
+当前代码按 AGH 后端插件、前端模块与服务文档接入：[插件开发](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/develop/plugins.zh-CN.md)、[后端工具](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/develop/backend.zh-CN.md)、[前后端服务](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/develop/fullstack.zh-CN.md)和[前端模块](https://github.com/AgnesAI-Labs/agnes-harness/blob/main/docs/develop/frontend.zh-CN.md)。`package.json` 用同一行 ID 绑定后端插件和浏览器描述；后端通过 `ctx.extension().registerTool()` 注册工具、`ctx.services.register()` 注册查询与效果服务；浏览器端通过显式授权的效果调用上传 CSV。
 
 Skill 内容以 `SKILL.md` 为唯一文本来源。插件从 frontmatter 读取 `name`、`description` 和 `version`，向 `ctx.skills.register()` 传入接口支持的 `name`、`description`、`body`。当前运行时 API 不接收独立版本字段；运行时 `revision` 根据注册内容生成，frontmatter 的 `version` 用于维护 Skill 源文件版本。
 
@@ -38,7 +45,7 @@ Skill 内容以 `SKILL.md` 为唯一文本来源。插件从 frontmatter 读取 
 
 服务 `evidence.adjudication` 只能通过当前行声明的浏览器 allow-list 和 AGH 同源服务中继调用。默认开发 profile 不一定含 `services` 能力；需要时只在独立实验 home 的 profile 中添加，并按本机 AGH 版本完成插件审查、信任与启用。项目代码不会修改日常 profile，也不会自行授予服务能力。
 
-工具使用 AGH 活动工作区的 `cwd`。如果宿主未提供工作区，数据工具会停止，不会退回宿主进程目录。插件接口仍可能随 AGH 版本变化，部署前应核对实例随附的开发指南。
+工具优先使用 AGH 提供的有效绝对工作区 `cwd`。如果宿主没有提供可用路径，插件可以使用显式配置的 `RESEARCH_EVIDENCE_WORKSPACE`；Windows 便携包启动器会将它指向 `agh/workspace`。为兼容已启动的便携包进程，若 `AGH_HOME` 符合 `<bundle>/home` 结构，插件也会尝试对应的 `<bundle>/agh/workspace`。所有候选路径仍须是有效绝对路径和真实目录，CSV 与运行产物仍限制在该工作区内；不会退回进程当前目录。普通安装在宿主和环境变量都未提供工作区时仍会停止。插件接口仍可能随 AGH 版本变化，部署前应核对实例随附的开发指南。
 
 ## 运行准备
 

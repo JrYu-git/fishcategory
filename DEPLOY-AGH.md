@@ -1,7 +1,9 @@
 # 科研证据裁决 Agent — AGH 部署指令
 
+> **范围提醒：** 本文件是插件源码仓库的开发部署说明，其中的 `<agh-repo>\packages\cli\dist\local\agnes.mjs` 和源码目录示例不适用于 Windows 便携包。便携包的实际入口是 `agh\agnes.mjs`，请从包根目录阅读 `WINDOWS.md` 和 `README.txt`。
+
 > 目标：把 `research-evidence-agent` 部署到本地 Agnes Harness (AGH) 并跑通一次完整裁决会话。
-> 包路径：`C:\Users\<user>\Desktop\research-evidence-agent`
+> 包路径：`%USERPROFILE%\Desktop\research-evidence-agent`
 > AGH 构建产物：`<agh-repo>\packages\cli\dist\local\agnes.mjs`
 
 ---
@@ -74,12 +76,12 @@ node .\packages\cli\dist\local\agnes.mjs serve
 1. 进入 **Settings → Plugins → Install from source**。
 2. 填写包的绝对路径：
    ```
-   C:\Users\<user>\Desktop\research-evidence-agent
+   %USERPROFILE%\Desktop\research-evidence-agent
    ```
    或直接选择该目录。
 3. 点击 **Inspect**：
    - 确认 package ID：`ext:research-evidence-agent/evidence-adjudication`
-   - 确认 version：`0.3.1`
+   - 确认 version：`0.3.2`
    - 确认 4 个工具（`profile_data`、`save_analysis_request`、`run_stats`、`save_verdict`）+ 1 个 Skill + 1 个 Web 面板 + 1 个 service 的 capability 列表。
    - 确认 content hash（capabilityHash）无异常。
 4. 无 blocker 后，AGH 会自动完成 install + trust。
@@ -94,10 +96,10 @@ cd <agh-repo>
 $env:AGH_ENTRY = "<agh-repo>\packages\cli\dist\local\agnes.mjs"
 
 # 3.1 检查包（输出 package ID、version、hash、capability）
-node $env:AGH_ENTRY package inspect "file:C:\Users\<user>\Desktop\research-evidence-agent"
+node $env:AGH_ENTRY package inspect "file:%USERPROFILE%\Desktop\research-evidence-agent"
 
 # 3.2 安装（交互式确认；记录输出的 integrity 与 capabilityHash）
-node $env:AGH_ENTRY install "file:C:\Users\<user>\Desktop\research-evidence-agent"
+node $env:AGH_ENTRY install "file:%USERPROFILE%\Desktop\research-evidence-agent"
 
 # 3.3 信任（用 3.1/3.2 实际输出的两个 hash 值，不要臆造）
 node $env:AGH_ENTRY package trust ext:research-evidence-agent/evidence-adjudication <INTEGRITY> <CAPABILITY_HASH>
@@ -117,7 +119,7 @@ node $env:AGH_ENTRY package status
 
 Web 端 → 新建任务 → 把工作目录设为：
 ```
-C:\Users\<user>\Desktop\research-evidence-agent\examples
+%USERPROFILE%\Desktop\research-evidence-agent\examples
 ```
 
 > 工作目录决定了 `profile_data` 等工具能访问的 CSV 文件。
@@ -191,7 +193,7 @@ A: 这是模型行为而非工具链问题。在系统提示里显式要求"必�
 ## 8. 可直接粘贴到 Web 会话的"网页端指令"
 
 > 前提：完成上面第 3 节（插件已 install + trust + enable），且已配置模型。
-> 在 Web 端**新建任务**，工作目录设为 `C:\Users\<user>\Desktop\research-evidence-agent\examples`，然后发送下面对应那段话。
+> 在 Web 端**新建任务**，工作目录设为 `%USERPROFILE%\Desktop\research-evidence-agent\examples`，然后发送下面对应那段话。
 
 ### 指令 1：欠功率用例（核心验收，必须先问 δ）
 

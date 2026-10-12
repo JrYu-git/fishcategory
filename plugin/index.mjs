@@ -4,6 +4,7 @@ import { saveAnalysisRequest } from './tools/save_analysis_request.mjs';
 import { runStats } from './tools/run_stats.mjs';
 import { saveVerdict } from './tools/save_verdict.mjs';
 import { readAdjudicationSnapshot, SNAPSHOT_SERVICE } from './services/adjudication.mjs';
+import { uploadWorkspaceCsv, MAX_BROWSER_UPLOAD_BYTES } from './lib/workspace.mjs';
 
 const KIND = Symbol.for('TypeBox.Kind');
 
@@ -190,6 +191,23 @@ const SERVICE_SCHEMA = {
           },
         ],
       },
+      request: {
+        anyOf: [
+          { type: 'null' },
+          {
+            type: 'object',
+            properties: {
+              outcome_name: { type: 'string' },
+              outcome_unit: { type: 'string' },
+              meaningful_improvement_threshold: { type: 'number' },
+              improvement_direction: { type: 'string' },
+              threshold_predeclared: { type: 'boolean' },
+            },
+            required: ['outcome_name', 'outcome_unit', 'meaningful_improvement_threshold', 'improvement_direction', 'threshold_predeclared'],
+            additionalProperties: false,
+          },
+        ],
+      },
       analysis: {
         anyOf: [
           { type: 'null' },
@@ -227,11 +245,34 @@ const SERVICE_SCHEMA = {
         ],
       },
     },
-    required: ['run_id', 'profile', 'analysis', 'verdict'],
+    required: ['run_id', 'profile', 'request', 'analysis', 'verdict'],
     additionalProperties: false,
   },
 };
 
+const UPLOAD_SERVICE = 'evidence.uploadcsv';
+const UPLOAD_SERVICE_SCHEMA = {
+  inputSchema: {
+    type: 'object',
+    properties: {
+      file_name: { type: 'string', minLength: 1, maxLength: 255 },
+      content_base64: { type: 'string', minLength: 1, maxLength: Math.ceil(MAX_BROWSER_UPLOAD_BYTES / 3) * 4 },
+    },
+    required: ['file_name', 'content_base64'],
+    additionalProperties: false,
+  },
+  outputSchema: {
+    type: 'object',
+    properties: {
+      file_name: { type: 'string' },
+      relative_path: { type: 'string' },
+      size_bytes: { type: 'integer' },
+      encoding: { type: 'string' },
+    },
+    required: ['file_name', 'relative_path', 'size_bytes', 'encoding'],
+    additionalProperties: false,
+  },
+};
 export const researchEvidenceAgent = {
   inject: ['extension', 'skills'],
   apply(ctx) {
@@ -290,6 +331,18 @@ export const researchEvidenceAgent = {
       maxResultBytes: 256 * 1024,
       async handler(input, serviceContext) {
         return readAdjudicationSnapshot(input.run_id, serviceContext.cwd);
+      },
+    });
+
+    ctx.services.register({
+      name: UPLOAD_SERVICE,
+      kind: 'effect',
+      inputSchema: UPLOAD_SERVICE_SCHEMA.inputSchema,
+      outputSchema: UPLOAD_SERVICE_SCHEMA.outputSchema,
+      timeoutMs: 15000,
+      maxResultBytes: 8192,
+      async handler(input, serviceContext) {
+        return uploadWorkspaceCsv(input, serviceContext.cwd);
       },
     });
   },

@@ -2,7 +2,7 @@ import { readJsonArtifact, resolveRunDirectory, RUN_ID_PATTERN } from '../lib/wo
 
 export const SNAPSHOT_SERVICE = 'evidence.adjudication';
 
-const EMPTY_SNAPSHOT = (runId) => ({ run_id: runId, profile: null, analysis: null, verdict: null });
+const EMPTY_SNAPSHOT = (runId) => ({ run_id: runId, profile: null, request: null, analysis: null, verdict: null });
 
 async function readOptionalArtifact(runDirectory, fileName) {
   try {
@@ -30,6 +30,16 @@ function projectProfile(profile) {
   };
 }
 
+function projectRequest(request) {
+  if (!request) return null;
+  return {
+    outcome_name: request.outcome_name,
+    outcome_unit: request.outcome_unit,
+    meaningful_improvement_threshold: request.meaningful_improvement_threshold,
+    improvement_direction: request.improvement_direction,
+    threshold_predeclared: request.threshold_predeclared,
+  };
+}
 function projectAnalysis(analysis) {
   if (!analysis) return null;
   return {
@@ -65,14 +75,16 @@ export async function readAdjudicationSnapshot(runId, workspaceRoot) {
     throw error;
   }
 
-  const [profile, analysis, verdict] = await Promise.all([
+  const [profile, request, analysis, verdict] = await Promise.all([
     readOptionalArtifact(run.runDirectory, 'data-profile.json'),
+    readOptionalArtifact(run.runDirectory, 'analysis-request.json'),
     readOptionalArtifact(run.runDirectory, 'analysis.json'),
     readOptionalArtifact(run.runDirectory, 'verdict.json'),
   ]);
   return {
     run_id: runId,
     profile: projectProfile(profile),
+    request: projectRequest(request),
     analysis: projectAnalysis(analysis),
     verdict: projectVerdict(verdict),
   };

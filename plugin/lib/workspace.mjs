@@ -3,6 +3,7 @@ import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export const MAX_CSV_BYTES = 25 * 1024 * 1024;
+export const MAX_BROWSER_UPLOAD_BYTES = 4 * 1024 * 1024;
 export const MAX_CSV_ROWS = 250_000;
 export const RUN_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
@@ -15,15 +16,103 @@ export function pathIsWithin(rootPath, targetPath) {
   );
 }
 
-export async function resolveWorkspaceRoot(workspaceRoot) {
-  if (typeof workspaceRoot !== 'string' || !path.isAbsolute(workspaceRoot)) {
-    throw new Error('The active Agnes workspace could not be determined. Open a workspace-bound session and try again.');
+function configuredWorkspaceRoots() {
+  const roots = [];
+  const configuredRoot = process.env.RESEARCH_EVIDENCE_WORKSPACE;
+  if (typeof configuredRoot === 'string' && configuredRoot.trim() !== '') {
+    roots.push(configuredRoot);
   }
 
-  const canonicalRoot = await realpath(workspaceRoot);
-  const rootInfo = await stat(canonicalRoot);
-  if (!rootInfo.isDirectory()) throw new Error('The active workspace path is not a directory.');
-  return canonicalRoot;
+  // The portable bundle sets AGH_HOME to <bundle>/home and keeps the active
+  // workspace at <bundle>/agh/workspace. This fallback also supports an
+  // already-running bundle process that predates RESEARCH_EVIDENCE_WORKSPACE.
+  const aghHome = process.env.AGH_HOME;
+  if (typeof aghHome === 'string' && path.isAbsolute(aghHome) && path.basename(path.resolve(aghHome)).toLowerCase() === 'home') {
+    roots.push(path.resolve(aghHome, '..', 'agh', 'workspace'));
+  }
+
+  return roots;
+}
+
+export async function resolveWorkspaceRoot(workspaceRoot) {
+  const candidates = [workspaceRoot, ...configuredWorkspaceRoots()];
+  const seen = new Set();
+
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string' || !path.isAbsolute(candidate) || seen.has(candidate)) continue;
+    seen.add(candidate);
+
+    try {
+      const canonicalRoot = await realpath(candidate);
+      const rootInfo = await stat(canonicalRoot);
+      if (rootInfo.isDirectory()) return canonicalRoot;
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR', 'ERR_INVALID_ARG_VALUE'].includes(error?.code)) throw error;
+    }
+  }
+
+  throw new Error('The active Agnes workspace could not be determined. Open a workspace-bound session or set RESEARCH_EVIDENCE_WORKSPACE to a valid absolute workspace directory. The portable bundle launcher configures this automatically.');
+}
+
+export async function uploadWorkspaceCsv({ file_name: fileName, content_base64: contentBase64 } = {}, workspaceRoot) {
+  if (typeof fileName !== 'string' || fileName.length < 1 || fileName.length > 255 || /[\\/\u0000-\u001f]/u.test(fileName)) {
+    throw new Error('The uploaded file name is invalid.');
+  }
+  if (path.extname(fileName).toLowerCase() !== '.csv') {
+    throw new Error('Only .csv files are supported.');
+  }
+  if (typeof contentBase64 !== 'string' || contentBase64.length === 0) {
+    throw new Error('The uploaded CSV is empty.');
+  }
+  const maxBase64Length = Math.ceil(MAX_BROWSER_UPLOAD_BYTES / 3) * 4;
+  if (contentBase64.length > maxBase64Length) {
+    throw new Error('Drag-and-drop uploads are limited to 4 MB. For a larger CSV, copy it into the workspace and reference its relative path.');
+  }
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(contentBase64)) {
+    throw new Error('The uploaded CSV could not be decoded. Please try selecting it again.');
+  }
+
+  const bytes = Buffer.from(contentBase64, 'base64');
+  if (bytes.length === 0) throw new Error('The uploaded CSV is empty.');
+  if (bytes.length > MAX_BROWSER_UPLOAD_BYTES) {
+    throw new Error('Drag-and-drop uploads are limited to 4 MB. For a larger CSV, copy it into the workspace and reference its relative path.');
+  }
+  if (bytes.toString('base64') !== contentBase64) throw new Error('The uploaded CSV encoding is invalid.');
+  let csvText;
+  try {
+    csvText = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('This CSV is not UTF-8 encoded. Re-export it as UTF-8 and upload it again.');
+  }
+  if (csvText.includes('\u0000') || csvText.trim() === '') throw new Error('The uploaded file is empty or is not a text CSV.');
+
+  let safeStem = fileName.slice(0, -4).normalize('NFC')
+    .replace(/[<>:"|?*\u0000-\u001f]/gu, '_')
+    .replace(/[. ]+$/u, '')
+    .trim();
+  if (!safeStem) safeStem = 'data';
+  safeStem = safeStem.slice(0, 140).replace(/[. ]+$/u, '') || 'data';
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/iu.test(safeStem)) safeStem = '_' + safeStem;
+  const safeName = safeStem + '.csv';
+
+  const root = await resolveWorkspaceRoot(workspaceRoot);
+  const uploadDirectory = path.join(root, 'uploads');
+  await mkdir(uploadDirectory, { recursive: true });
+  const canonicalUploadDirectory = await realpath(uploadDirectory);
+  if (!pathIsWithin(root, canonicalUploadDirectory)) throw new Error('The upload directory resolves outside the active workspace.');
+
+  const storedName = randomUUID() + '-' + safeName;
+  const destination = path.join(canonicalUploadDirectory, storedName);
+  await writeFile(destination, bytes, { flag: 'wx', mode: 0o600 });
+  const canonicalFile = await realpath(destination);
+  if (!pathIsWithin(root, canonicalFile)) throw new Error('The uploaded CSV resolves outside the active workspace.');
+
+  return {
+    file_name: safeName,
+    relative_path: path.relative(root, canonicalFile).split(path.sep).join('/'),
+    size_bytes: bytes.length,
+    encoding: 'UTF-8',
+  };
 }
 
 export async function resolveWorkspaceCsv(filePath, workspaceRoot) {
@@ -40,7 +129,7 @@ export async function resolveWorkspaceCsv(filePath, workspaceRoot) {
     canonicalPath = await realpath(unresolvedPath);
   } catch (error) {
     if (error?.code === 'ENOENT') {
-      throw new Error(`CSV file was not found: "${filePath}". Put it inside the active workspace and pass a workspace-relative path, such as "examples/study.csv".`);
+      throw new Error(`CSV file was not found: "${filePath}". Put it inside the workspace and pass a workspace-relative path, such as "examples/study.csv".`);
     }
     throw error;
   }
