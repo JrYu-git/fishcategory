@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { link, mkdir, open, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export const MAX_CSV_BYTES = 25 * 1024 * 1024;
@@ -220,12 +220,31 @@ export async function readJsonArtifact(runDirectory, fileName) {
 }
 
 export async function writeJsonArtifact(runDirectory, fileName, value) {
+  if (typeof fileName !== 'string' || fileName === '' || path.basename(fileName) !== fileName || fileName === '.' || fileName === '..') {
+    throw new TypeError('Artifact file name must be a single safe path component.');
+  }
   const destination = path.join(runDirectory, fileName);
+  const temporary = path.join(runDirectory, `.${fileName}.${randomUUID()}.tmp`);
   const json = `${JSON.stringify(value, null, 2)}\n`;
+  let handle;
   try {
-    await writeFile(destination, json, { encoding: 'utf8', flag: 'wx' });
+    handle = await open(temporary, 'wx', 0o600);
+    await handle.writeFile(json, { encoding: 'utf8' });
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+
+    // A same-directory hard link publishes the fully written inode atomically and
+    // fails with EEXIST instead of replacing a previously saved evidence artifact.
+    await link(temporary, destination);
   } catch (error) {
     if (error?.code === 'EEXIST') throw new Error(`Artifact ${fileName} already exists and will not be overwritten.`);
     throw error;
+  } finally {
+    if (handle) {
+      try { await handle.close(); } catch {}
+    }
+    // Cleanup must not turn a successfully published artifact into a reported failure.
+    try { await unlink(temporary); } catch {}
   }
 }

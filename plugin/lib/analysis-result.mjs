@@ -1,0 +1,109 @@
+const REQUIRED_FIELDS = [
+  'implementation_version', 'software_versions', 'method_id', 'design', 'pairing_basis', 'test', 'alternative',
+  'before_column', 'after_column', 'pairing_key', 'n_rows', 'n_before', 'n_after', 'n_complete_pairs',
+  'mean_before', 'mean_after', 'mean_difference_after_minus_before', 'confidence_level', 'mean_difference_ci',
+  'statistic', 'degrees_of_freedom', 'p_value', 'effect_size_name', 'effect_size', 'alpha', 'missing_before',
+  'missing_after', 'dropped_incomplete_pairs', 'dropped_before', 'dropped_after', 'non_numeric_before',
+  'non_numeric_after', 'notes', 'run_id', 'file_name', 'file_sha256', 'analysis_request', 'analyzed_at',
+];
+const ALLOWED_FIELDS = new Set(REQUIRED_FIELDS);
+const finite = (value) => typeof value === 'number' && Number.isFinite(value);
+const integer = (value) => Number.isSafeInteger(value) && value >= 0;
+const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+
+function invalid(message) {
+  throw new Error(`Statistical runner result failed validation: ${message}`);
+}
+
+function requireNonEmptyString(value, field) {
+  if (typeof value !== 'string' || value.trim() === '') invalid(`${field} must be a non-empty string.`);
+}
+
+function requireCount(value, field, minimum = 0) {
+  if (!Number.isSafeInteger(value) || value < minimum) invalid(`${field} must be an integer of at least ${minimum}.`);
+}
+
+export function validateAnalysisResult(result, { runId, request, profile, inputSummary } = {}) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) invalid('result must be an object.');
+  const keys = Object.keys(result);
+  const missing = REQUIRED_FIELDS.filter((field) => !Object.prototype.hasOwnProperty.call(result, field));
+  const extra = keys.filter((field) => !ALLOWED_FIELDS.has(field));
+  if (missing.length) invalid(`required fields are missing: ${missing.join(', ')}.`);
+  if (extra.length) invalid(`unexpected fields were returned: ${extra.join(', ')}.`);
+
+  for (const field of ['implementation_version', 'before_column', 'after_column', 'test', 'alternative', 'effect_size_name', 'run_id', 'file_name', 'file_sha256', 'analyzed_at']) {
+    requireNonEmptyString(result[field], field);
+  }
+  if (!result.software_versions || typeof result.software_versions !== 'object' || Array.isArray(result.software_versions)) invalid('software_versions must be an object.');
+  const softwareKeys = ['python', 'numpy', 'pandas', 'scipy'];
+  if (!sameJson(Object.keys(result.software_versions).sort(), [...softwareKeys].sort()) || softwareKeys.some((key) => typeof result.software_versions[key] !== 'string')) {
+    invalid('software_versions must contain exactly python, numpy, pandas, and scipy strings.');
+  }
+  if (!Array.isArray(result.notes) || result.notes.some((note) => typeof note !== 'string')) invalid('notes must be an array of strings.');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(result.run_id)) invalid('run_id is not a UUID.');
+  if (!/^[0-9a-f]{64}$/u.test(result.file_sha256)) invalid('file_sha256 is not a SHA-256 digest.');
+  if (!Number.isFinite(Date.parse(result.analyzed_at))) invalid('analyzed_at is not a valid date-time.');
+
+  for (const field of ['n_rows', 'missing_before', 'missing_after', 'dropped_before', 'dropped_after', 'non_numeric_before', 'non_numeric_after']) requireCount(result[field], field);
+  requireCount(result.n_before, 'n_before', 2);
+  requireCount(result.n_after, 'n_after', 2);
+  for (const field of ['mean_before', 'mean_after', 'mean_difference_after_minus_before', 'confidence_level', 'alpha']) {
+    if (!finite(result[field])) invalid(`${field} must be finite.`);
+  }
+  for (const field of ['statistic', 'degrees_of_freedom', 'p_value', 'effect_size']) {
+    if (result[field] !== null && !finite(result[field])) invalid(`${field} must be finite or null.`);
+  }
+  if (result.degrees_of_freedom !== null && result.degrees_of_freedom <= 0) invalid('degrees_of_freedom must be positive.');
+  if (result.p_value !== null && (result.p_value < 0 || result.p_value > 1)) invalid('p_value must be between 0 and 1.');
+  if (!(result.alpha > 0 && result.alpha < 1)) invalid('alpha must be between 0 and 1.');
+  if (!(result.confidence_level > 0 && result.confidence_level < 1)) invalid('confidence_level must be between 0 and 1.');
+  if (Math.abs(result.confidence_level - (1 - result.alpha)) > 1e-12) invalid('confidence_level does not match alpha.');
+  if (!Array.isArray(result.mean_difference_ci) || result.mean_difference_ci.length !== 2) invalid('mean_difference_ci must contain two bounds.');
+  const [lower, upper] = result.mean_difference_ci;
+  if ((lower !== null && !finite(lower)) || (upper !== null && !finite(upper)) || ((lower === null) !== (upper === null))) invalid('confidence interval bounds must both be finite or both be null.');
+  if (lower !== null && lower > upper) invalid('confidence interval bounds are reversed.');
+  if (lower !== null) {
+    const intervalTolerance = 1e-9 * Math.max(1, Math.abs(result.mean_difference_after_minus_before));
+    if (result.mean_difference_after_minus_before < lower - intervalTolerance || result.mean_difference_after_minus_before > upper + intervalTolerance) {
+      invalid('the confidence interval does not contain the reported mean difference.');
+    }
+  }
+  if (result.non_numeric_before !== 0 || result.non_numeric_after !== 0) invalid('non-numeric measurement counts must be zero after a ready profile.');
+  if (!['paired', 'independent'].includes(result.design) || result.alternative !== 'two-sided') invalid('design or alternative is unsupported.');
+  if (!['paired_t_test_mean_difference_v1', 'welch_t_test_mean_difference_v1'].includes(result.method_id)) invalid('method_id is unsupported.');
+
+  if (request && profile && inputSummary) {
+    if (result.run_id !== runId || profile.run_id !== runId || inputSummary.run_id !== runId || request.run_id !== runId) invalid('artifacts do not share the requested run_id.');
+    if (!profile.ready_for_analysis) invalid('the saved profile is not ready for analysis.');
+    if (result.design !== request.design || result.design !== profile.design) invalid('design differs from the saved request or profile.');
+    const expectedMethod = request.design === 'paired' ? 'paired_t_test_mean_difference_v1' : 'welch_t_test_mean_difference_v1';
+    const expectedTest = request.design === 'paired' ? 'paired_t_test' : 'welch_independent_t_test';
+    const expectedEffect = request.design === 'paired' ? 'cohens_dz' : 'cohens_d';
+    if (result.method_id !== expectedMethod || result.test !== expectedTest || result.effect_size_name !== expectedEffect) invalid('method, test, or effect-size name does not match the design.');
+    if (result.pairing_basis !== request.pairing_basis || result.pairing_basis !== profile.pairing_basis) invalid('pairing basis differs from the saved request or profile.');
+    if (result.before_column !== request.before_column || result.before_column !== profile.before_column || result.after_column !== request.after_column || result.after_column !== profile.after_column) invalid('measurement columns differ from the saved request or profile.');
+    if ((result.pairing_key ?? null) !== (request.pairing_key ?? null) || (result.pairing_key ?? null) !== (profile.pairing_key ?? null)) invalid('pairing key differs from the saved request or profile.');
+    if (Math.abs(result.alpha - request.alpha) > 1e-12) invalid('alpha differs from the saved analysis plan.');
+    if (!sameJson(result.analysis_request, request)) invalid('embedded analysis_request differs from the saved plan.');
+    if (result.file_sha256 !== request.file_sha256 || result.file_sha256 !== profile.file_sha256 || result.file_sha256 !== inputSummary.file_sha256) invalid('file hash differs across the request, profile, and input summary.');
+    if (result.file_name !== inputSummary.file_name || inputSummary.source_csv_copied !== false) invalid('file identity differs from the input summary.');
+    if (result.n_rows !== profile.row_count || result.n_rows !== inputSummary.row_count) invalid('row counts differ across the runner, profile, and input summary.');
+    if (result.missing_before !== profile.before_missing_count || result.missing_after !== profile.after_missing_count) invalid('missing-value counts differ from the profile.');
+    if (result.non_numeric_before !== profile.before_non_numeric_count || result.non_numeric_after !== profile.after_non_numeric_count) invalid('non-numeric counts differ from the profile.');
+    if (request.design === 'paired') {
+      if (result.n_complete_pairs !== profile.complete_pair_count || result.n_before !== result.n_complete_pairs || result.n_after !== result.n_complete_pairs) invalid('paired sample counts differ from the profile.');
+      if (result.dropped_incomplete_pairs !== profile.dropped_incomplete_pairs || result.dropped_before !== profile.dropped_incomplete_pairs || result.dropped_after !== profile.dropped_incomplete_pairs) invalid('paired exclusion counts differ from the profile.');
+      if (result.n_rows !== result.n_complete_pairs + result.dropped_incomplete_pairs) invalid('paired included and excluded counts do not sum to the profiled row count.');
+      if (result.dropped_incomplete_pairs < Math.max(result.missing_before, result.missing_after) || result.dropped_incomplete_pairs > result.missing_before + result.missing_after) invalid('paired missing-value and excluded-pair counts are inconsistent.');
+      if (result.degrees_of_freedom !== result.n_complete_pairs - 1) invalid('paired degrees of freedom do not match the number of complete pairs.');
+    } else {
+      if (result.n_complete_pairs !== null || result.dropped_incomplete_pairs !== null) invalid('independent results must not report paired counts.');
+      if (result.n_before !== profile.available_before_count || result.n_after !== profile.available_after_count) invalid('independent sample counts differ from the profile.');
+      if (result.dropped_before !== profile.before_missing_count || result.dropped_after !== profile.after_missing_count) invalid('independent exclusion counts differ from the profile.');
+      if (result.n_before + result.dropped_before !== result.n_rows || result.n_after + result.dropped_after !== result.n_rows) invalid('independent included and excluded counts do not match the profiled row count.');
+    }
+    const differenceTolerance = 1e-9 * Math.max(1, Math.abs(result.mean_difference_after_minus_before), Math.abs(result.mean_before), Math.abs(result.mean_after));
+    if (Math.abs((result.mean_after - result.mean_before) - result.mean_difference_after_minus_before) > differenceTolerance) invalid('mean difference does not match the reported means.');
+  }
+  return result;
+}

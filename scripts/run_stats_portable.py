@@ -143,7 +143,7 @@ def read_frame(source):
             raise ValueError("CSV has no header or data rows.")
         rows = []
         for row in reader:
-            if not row or all(str(cell).strip() == "" for cell in row):
+            if not row:
                 continue
             if len(row) != len(headers):
                 raise ValueError("CSV data row has a different number of cells than the header.")

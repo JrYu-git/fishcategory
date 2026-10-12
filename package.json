@@ -1,6 +1,6 @@
 {
   "name": "research-evidence-agent",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "A cautious evidence-first Agnes Harness plugin for before-and-after research data.",
   "private": true,
   "license": "MIT",
@@ -25,7 +25,10 @@
         "export": "researchEvidenceAgent",
         "id": "ext:research-evidence-agent/evidence-adjudication",
         "runtime": "in-process",
-        "inject": ["extension", "skills"]
+        "inject": [
+          "extension",
+          "skills"
+        ]
       }
     ],
     "clientDescriptors": [

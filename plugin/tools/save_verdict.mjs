@@ -5,6 +5,7 @@ import {
   sha256,
   writeJsonArtifact,
 } from '../lib/workspace.mjs';
+import { validateAnalysisResult } from '../lib/analysis-result.mjs';
 
 function validateArgs(args) {
   if (!args || typeof args !== 'object') throw new TypeError('Tool arguments must be an object.');
@@ -62,6 +63,7 @@ export async function saveVerdict(args, { workspaceRoot } = {}) {
   validateArgs(args);
   const run = await resolveRunDirectory(args.run_id, workspaceRoot);
   const request = await readJsonArtifact(run.runDirectory, 'analysis-request.json');
+  const profile = await readJsonArtifact(run.runDirectory, 'data-profile.json');
   const inputSummary = await readJsonArtifact(run.runDirectory, 'input-summary.json');
   const analysis = await readJsonArtifact(run.runDirectory, 'analysis.json');
   if (request.run_id !== args.run_id || inputSummary.run_id !== args.run_id || analysis.run_id !== args.run_id) {
@@ -75,6 +77,7 @@ export async function saveVerdict(args, { workspaceRoot } = {}) {
     throw new Error('The saved analysis does not match the profiled input and saved analysis request.');
   }
 
+  validateAnalysisResult(analysis, { runId: args.run_id, request, profile, inputSummary });
   checkMechanicalRule(args.category, analysis, request);
 
   const analysisBytes = await readFile(`${run.runDirectory}/analysis.json`);

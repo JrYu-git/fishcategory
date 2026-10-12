@@ -243,27 +243,81 @@ function fileToBase64(file) {
   });
 }
 
-function appendFilePathToPrompt(relativePath) {
+let lastUploadPromptInstruction = null;
+
+function appendFilePathToPrompt(relativePath, sessionId) {
   const prompt = document.getElementById('prompt');
-  if (!prompt) return;
-  const attachmentLine = '请分析我刚上传的 CSV 文件，并按科研证据裁决工作流先做数据画像、确认分析计划后再继续。文件路径：' + relativePath;
-  const current = prompt.value.trim();
-  if (!current.includes(relativePath)) prompt.value = current ? current + '\n\n' + attachmentLine : attachmentLine;
+  if (!prompt) return null;
+  const line = '请分析我刚上传的 CSV 文件，并按科研证据裁决工作流先做数据画像、确认分析计划后再继续。文件路径：' + relativePath;
+  const current = prompt.value;
+  if (current.includes(relativePath)) return null;
+  const separator = current === '' || current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
+  prompt.value = current + separator + line;
   prompt.dispatchEvent(new Event('input', { bubbles: true }));
   prompt.focus();
+  return { line, separator, sessionId, promptElement: prompt };
 }
 
-function CsvUploadAttachment({ commands }) {
+function removePromptInstruction(insertion) {
+  if (!insertion?.line) return;
+  const prompt = insertion.promptElement ?? document.getElementById('prompt');
+  if (!prompt) return;
+  const current = prompt.value;
+  const start = current.lastIndexOf(insertion.line);
+  if (start < 0) return;
+  let removeFrom = start;
+  if (insertion.separator && current.slice(start - insertion.separator.length, start) === insertion.separator) {
+    removeFrom -= insertion.separator.length;
+  }
+  prompt.value = current.slice(0, removeFrom) + current.slice(start + insertion.line.length);
+  prompt.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function CsvUploadAttachment({ commands, sessionId }) {
   const [attachment, setAttachment] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
   const inputRef = useRef(null);
   const uploaderRef = useRef(null);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  const previousSessionIdRef = useRef(sessionId);
+  const uploadInFlightRef = useRef(false);
+  const lifecycleRef = useRef(true);
+
+  useEffect(() => {
+    lifecycleRef.current = true;
+    return () => { lifecycleRef.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (lastUploadPromptInstruction && lastUploadPromptInstruction.sessionId !== sessionId) {
+      removePromptInstruction(lastUploadPromptInstruction);
+      lastUploadPromptInstruction = null;
+    }
+    if (previousSessionIdRef.current === sessionId) return;
+    previousSessionIdRef.current = sessionId;
+    setAttachment(null);
+    setUploading(false);
+    setError('');
+  }, [sessionId]);
 
   async function uploadFile(file) {
     setError('');
     if (!file) return;
+    if (!sessionIdRef.current) {
+      setError('请先打开一个会话，再上传 CSV。');
+      return;
+    }
+    if (uploadInFlightRef.current) {
+      setError('已有 CSV 正在上传，请等待完成后再试。');
+      return;
+    }
+    if (attachment) {
+      setError('当前消息已有文件，请先移除它再换另一个 CSV。');
+      return;
+    }
     if (!/\.csv$/iu.test(file.name)) {
       setError('这里只接收 CSV 文件。');
       return;
@@ -281,18 +335,28 @@ function CsvUploadAttachment({ commands }) {
       return;
     }
 
+    const sourceSessionId = sessionIdRef.current;
+    uploadInFlightRef.current = true;
     setUploading(true);
     try {
       const contentBase64 = await fileToBase64(file);
+      if (!lifecycleRef.current || sessionIdRef.current !== sourceSessionId) return;
       const result = await commands.execute('evidence-upload-csv', { file_name: file.name, content_base64: contentBase64 });
-      setAttachment(result);
-      appendFilePathToPrompt(result.relative_path);
+      if (!lifecycleRef.current || sessionIdRef.current !== sourceSessionId) return;
+      const promptInstruction = appendFilePathToPrompt(result.relative_path, sourceSessionId);
+      if (promptInstruction) lastUploadPromptInstruction = promptInstruction;
+      setAttachment({ ...result, promptInstruction });
+      setError('');
     } catch (uploadError) {
+      if (!lifecycleRef.current || sessionIdRef.current !== sourceSessionId) return;
       const message = uploadError && typeof uploadError.message === 'string' ? uploadError.message.slice(0, 240) : '';
       setError(message ? '上传失败：' + message : '上传失败，请重试或将 CSV 放入当前工作区。');
     } finally {
-      setUploading(false);
-      if (inputRef.current) inputRef.current.value = '';
+      uploadInFlightRef.current = false;
+      if (lifecycleRef.current && sessionIdRef.current === sourceSessionId) {
+        setUploading(false);
+        if (inputRef.current) inputRef.current.value = '';
+      }
     }
   }
 
@@ -355,7 +419,12 @@ function CsvUploadAttachment({ commands }) {
       h('button', {
         type: 'button',
         className: 'rea-remove-attachment',
-        onClick: () => setAttachment(null),
+        onClick: () => {
+          removePromptInstruction(attachment.promptInstruction);
+          if (lastUploadPromptInstruction === attachment.promptInstruction) lastUploadPromptInstruction = null;
+          setAttachment(null);
+          setError('');
+        },
         'aria-label': '从当前消息移除文件引用',
         title: '移除文件引用',
       }, '×'),
@@ -384,6 +453,6 @@ export function apply(ctx, config) {
   );
   ctx.slots.register(
     { name: 'conversation.input.attachments', id: 'evidence-csv-upload', priority: 0 },
-    () => h(CsvUploadAttachment, { commands }),
+    ({ sessionId }) => h(CsvUploadAttachment, { commands, sessionId }),
   );
 }

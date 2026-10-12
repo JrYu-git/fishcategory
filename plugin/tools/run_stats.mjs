@@ -9,6 +9,7 @@ import {
   sha256,
   writeJsonArtifact,
 } from '../lib/workspace.mjs';
+import { validateAnalysisResult } from '../lib/analysis-result.mjs';
 
 const DEFAULT_SCRIPT_PATH = fileURLToPath(new URL('../../scripts/run_stats.py', import.meta.url));
 const SCRIPT_PATH = process.env.RESEARCH_EVIDENCE_STATS_SCRIPT
@@ -125,6 +126,7 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     if (existing.file_sha256 !== currentHash || !sameRequest(existing.analysis_request, request)) {
       throw new Error('A different analysis is already saved for this run. Create a new profile run instead of overwriting it.');
     }
+    validateAnalysisResult(existing, { runId: args.run_id, request, profile, inputSummary });
     return { ...existing, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: true };
   }
 
@@ -167,6 +169,8 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     analyzed_at: new Date().toISOString(),
   };
 
+  validateAnalysisResult(analysis, { runId: args.run_id, request, profile, inputSummary });
+
   try {
     await writeJsonArtifact(run.runDirectory, 'analysis.json', analysis);
     return { ...analysis, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: false };
@@ -174,6 +178,7 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
     if (!String(error?.message ?? '').includes('already exists')) throw error;
     const saved = await readJsonArtifact(run.runDirectory, 'analysis.json');
     if (saved.file_sha256 !== currentHash || !sameRequest(saved.analysis_request, request)) throw error;
+    validateAnalysisResult(saved, { runId: args.run_id, request, profile, inputSummary });
     return { ...saved, artifact_directory: run.relativeDirectory, artifact_file: `${run.relativeDirectory}/analysis.json`, reused_saved_result: true };
   }
 }
