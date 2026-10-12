@@ -23,8 +23,10 @@
 body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--page); color: var(--text); }
 button, a { font: inherit; }
 button { color: inherit; }
-button:focus-visible, a:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
+button:focus-visible, a:focus-visible, summary:focus-visible, [role="tabpanel"]:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
 [hidden] { display: none !important; }
+.sr-only { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
+h2[tabindex="-1"]:focus { outline: 2px solid var(--mint); outline-offset: 5px; border-radius: 2px; }
 
 .app-shell { display: grid; grid-template-columns: 276px minmax(0, 1fr); min-height: 100vh; }
 .sidebar {
@@ -168,6 +170,8 @@ h1 { margin-bottom: 8px; font-size: clamp(26px, 3vw, 36px); font-weight: 650; le
 .group-analysis-section p { margin: 4px 0; }
 .import-source { overflow-wrap: anywhere; }
 .group-analysis-note { margin-top: 12px; }
+.table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+.table-scroll:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; border-radius: 6px; }
 .group-analysis-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 10px; }
 .group-analysis-table th, .group-analysis-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
 .group-analysis-table th { color: var(--muted); font-weight: 600; }
@@ -209,6 +213,11 @@ h1 { margin-bottom: 8px; font-size: clamp(26px, 3vw, 36px); font-weight: 650; le
 .swatch-interval { width: 16px; height: 3px; border-radius: 3px; }
 .swatch-estimate { background: var(--mint); }
 .chart-caption { margin: 8px 0 0; color: var(--soft); font-size: 9px; }
+.chart-data-details { margin-top: 10px; color: var(--muted); font-size: 10px; }
+.chart-data-details > summary { width: fit-content; cursor: pointer; }
+.chart-data-details[open] { padding-bottom: 4px; }
+.chart-data-details .group-analysis-section { margin-top: 8px; }
+.chart-data-details .group-analysis-section h3 { font-size: 11px; }
 .page-footer { display: flex; justify-content: space-between; gap: 10px; padding: 20px 2px 5px; color: var(--soft); font-size: 9px; }
 
 @media (max-width: 1080px) {

@@ -24,12 +24,23 @@ let hasMore = false;
 let snapshotController = null;
 let activeChart = 'estimate';
 let listBusy = false;
+let detailErrorActive = false;
+let listErrorActive = false;
 
 function element(tag, className = '', text = '') {
   const item = document.createElement(tag);
   if (className) item.className = className;
   if (text !== undefined && text !== null) item.textContent = String(text);
   return item;
+}
+
+function announceStatus(message) {
+  const target = byId('workbench-announcement');
+  if (target && target.textContent !== message) target.textContent = message;
+}
+
+function setTextIfChanged(target, message) {
+  if (target && target.textContent !== message) target.textContent = message;
 }
 
 function svgElement(tag, attributes = {}, text = '') {
@@ -213,6 +224,7 @@ function clearErrorDiagnostic() {
 function runStateLabel(state) { return stateLabels[state] || state || '未知状态'; }
 function renderRunList() {
   const list = byId('run-list');
+  const focusedRunId = document.activeElement?.closest?.('.run-item')?.dataset.runId;
   list.replaceChildren();
   for (const run of runSummaries) {
     const button = element('button', `run-item${run.run_id === selectedRunId ? ' is-selected' : ''}`);
@@ -225,34 +237,39 @@ function renderRunList() {
     if (run.design) meta.push(designLabels[run.design] || run.design);
     if (run.updated_at) meta.push(safeDate(run.updated_at));
     button.append(element('span', 'run-item-meta', meta.join(' · ') || run.run_id));
-    button.addEventListener('click', () => selectRun(run.run_id));
+    button.addEventListener('click', () => selectRun(run.run_id, { focusOnError: true }));
     list.append(button);
+  }
+  if (focusedRunId) {
+    const replacement = Array.from(list.querySelectorAll('.run-item')).find((button) => button.dataset.runId === focusedRunId);
+    replacement?.focus({ preventScroll: true });
   }
   byId('load-more').hidden = !hasMore;
   if (runSummaries.length) {
-    byId('run-list-status').textContent = `已载入 ${runSummaries.length} 条运行记录`;
+    setTextIfChanged(byId('run-list-status'), `已载入 ${runSummaries.length} 条运行记录`);
   }
 }
 
-async function loadRuns({ append = false } = {}) {
+async function loadRuns({ append = false, announce = true } = {}) {
   if (listBusy) return;
   listBusy = true;
   const status = byId('run-list-status');
-  if (!append && !runSummaries.length) status.textContent = '正在读取运行记录…';
+  if (!append && !runSummaries.length && announce) setTextIfChanged(status, '正在读取运行记录…');
   byId('load-more').disabled = true;
   try {
     const offset = append ? nextOffset : 0;
     const result = await getJson(`/api/runs?limit=50&offset=${offset}`);
+    listErrorActive = false;
     const fresh = Array.isArray(result?.runs) ? result.runs : [];
     runSummaries = append ? [...runSummaries, ...fresh] : fresh;
     nextOffset = Number.isInteger(result?.next_offset) ? result.next_offset : runSummaries.length;
     hasMore = Boolean(result?.has_more) && Number.isInteger(result?.next_offset) && result.next_offset <= 10_000;
     renderRunList();
-    if (!runSummaries.length) status.textContent = '还没有保存的分析运行';
+    if (!runSummaries.length) setTextIfChanged(status, '还没有保存的分析运行');
     if (!selectedRunId && runSummaries.length) {
       const requested = new URLSearchParams(location.search).get('run_id');
       const initial = RUN_ID.test(requested || '') ? requested : runSummaries[0].run_id;
-      await selectRun(initial, { updateUrl: false });
+      await selectRun(initial, { updateUrl: false, announce: true });
     }
     if (selectedRunId && !runSummaries.some((run) => run.run_id === selectedRunId)) {
       const current = selectedSnapshot?.run_id === selectedRunId ? selectedSnapshot : null;
@@ -260,8 +277,10 @@ async function loadRuns({ append = false } = {}) {
       renderRunList();
     }
   } catch (error) {
-    status.textContent = dashboardErrorMessage(error, 'list');
-    status.textContent += `（排查信息：${errorDiagnostic(error)}）`;
+    if (announce || !listErrorActive) {
+      setTextIfChanged(status, `${dashboardErrorMessage(error, 'list')}（排查信息：${errorDiagnostic(error)}）`);
+    }
+    listErrorActive = true;
   } finally {
     listBusy = false;
     byId('load-more').disabled = false;
@@ -274,7 +293,7 @@ function updateUrl(runId) {
   history.replaceState(null, '', url);
 }
 
-async function selectRun(runId, { updateUrl: shouldUpdateUrl = true } = {}) {
+async function selectRun(runId, { updateUrl: shouldUpdateUrl = true, announce = true, focusOnError = false } = {}) {
   if (!RUN_ID.test(runId)) return;
   const changedRun = selectedRunId !== runId;
   selectedRunId = runId;
@@ -287,6 +306,7 @@ async function selectRun(runId, { updateUrl: shouldUpdateUrl = true } = {}) {
   byId('run-subtitle').textContent = runId;
   byId('state-chip').textContent = '读取中';
   clearErrorDiagnostic();
+  if (announce) announceStatus('正在读取所选运行记录。');
   if (snapshotController) snapshotController.abort();
   snapshotController = new AbortController();
   try {
@@ -294,14 +314,21 @@ async function selectRun(runId, { updateUrl: shouldUpdateUrl = true } = {}) {
     if (selectedRunId !== runId) return;
     selectedSnapshot = snapshot;
     renderSnapshot(snapshot);
+    if (detailErrorActive) announceStatus('工作台连接已恢复，裁决记录已更新。');
+    else if (announce) announceStatus(`已载入“${byId('run-title').textContent}”的裁决记录。`);
+    detailErrorActive = false;
   } catch (error) {
     if (error?.name === 'AbortError') return;
     if (selectedRunId !== runId) return;
     byId('live-state').classList.add('has-error');
+    byId('live-state-label').textContent = '读取失败';
     byId('run-title').textContent = '暂时无法读取这条运行记录';
     byId('run-subtitle').textContent = dashboardErrorMessage(error, 'run');
     byId('state-chip').textContent = '读取失败';
     showErrorDiagnostic(error);
+    if (focusOnError) byId('run-title').focus({ preventScroll: true });
+    if (!detailErrorActive) announceStatus(`读取裁决记录失败。${dashboardErrorMessage(error, 'run')}`);
+    detailErrorActive = true;
   }
 }
 
@@ -319,6 +346,7 @@ function renderSnapshot(snapshot) {
   byId('run-subtitle').textContent = meta.join(' · ');
   byId('run-updated').textContent = run?.updated_at ? `最近更新 ${safeDate(run.updated_at)}` : '';
   byId('live-state').classList.remove('has-error');
+  byId('live-state-label').textContent = '本地实时数据';
   clearErrorDiagnostic();
   byId('copy-run-id').dataset.runId = snapshot?.run_id || '';
   byId('export-report').disabled = !analysis;
@@ -524,19 +552,39 @@ function appendGroupTable(parent, title, headers, rows) {
   const section = element('section', 'group-analysis-section');
   section.append(element('h3', '', title));
   const table = element('table', 'group-analysis-table');
+  table.append(element('caption', 'sr-only', title));
   const head = element('thead');
   const headerRow = element('tr');
-  for (const label of headers) headerRow.append(element('th', '', label));
+  for (const label of headers) {
+    const header = element('th', '', label);
+    header.scope = 'col';
+    headerRow.append(header);
+  }
   head.append(headerRow);
   table.append(head);
   const body = element('tbody');
   for (const row of rows) {
     const tr = element('tr');
-    for (const value of row) tr.append(element('td', '', String(value)));
+    row.forEach((value, index) => {
+      if (index === 0) {
+        const rowHeader = element('th', '', String(value));
+        rowHeader.scope = 'row';
+        tr.append(rowHeader);
+      } else {
+        tr.append(element('td', '', String(value)));
+      }
+    });
     body.append(tr);
   }
   table.append(body);
-  section.append(table);
+  const scrollRegion = element('div', 'table-scroll');
+  if (headers.length > 4) {
+    scrollRegion.tabIndex = 0;
+    scrollRegion.setAttribute('role', 'region');
+    scrollRegion.setAttribute('aria-label', `${title}，表格可横向滚动`);
+  }
+  scrollRegion.append(table);
+  section.append(scrollRegion);
   parent.append(section);
 }
 
@@ -677,8 +725,8 @@ function renderEstimateChart(target, analysis, request) {
   const thresholdShown = threshold === null ? null : threshold * scale;
   const domain = numericDomain([0, low, high, estimateShown, thresholdShown].filter(finite));
   const x = (value) => 64 + ((value - domain[0]) / (domain[1] - domain[0])) * 600;
-  const binary = isBinaryOutcome(request, analysis);
-  const svg = svgElement('svg', { viewBox: '0 0 720 210', role: 'img', 'aria-label': `${estimateLabel(request, analysis)} ${differenceFmt(estimate, request, analysis)}，置信区间 ${intervalFmt(ci, request, analysis)}` });
+  const thresholdDescription = threshold === null ? '未记录实际意义阈值' : `实际意义阈值 ${thresholdFmt(threshold, request, analysis)}`;
+  const svg = svgElement('svg', { viewBox: '0 0 720 210', role: 'img', 'aria-describedby': 'estimate-chart-caption', 'aria-label': `${estimateLabel(request, analysis)} ${differenceFmt(estimate, request, analysis)}，置信区间 ${intervalFmt(ci, request, analysis)}，${thresholdDescription}` });
   svg.append(svgElement('text', { x: 64, y: 26, class: 'chart-title' }, `${Math.round((analysis.confidence_level || 0.95) * 100)}% 置信区间与预设阈值`));
   svg.append(svgElement('line', { x1: 64, y1: 112, x2: 664, y2: 112, class: 'chart-track' }));
   svg.append(svgElement('line', { x1: x(0), y1: 55, x2: x(0), y2: 145, class: 'chart-zero' }));
@@ -692,7 +740,9 @@ function renderEstimateChart(target, analysis, request) {
   const legend = [{ id: 'estimate', label: estimateLabel(request, analysis) }, { id: 'interval', label: '置信区间' }];
   if (threshold !== null) legend.push({ id: 'threshold', label: `实际意义界线 ${thresholdFmt(threshold, request, analysis)}` });
   addLegend(target, legend);
-  target.append(element('p', 'chart-caption', `估计值 ${differenceFmt(estimate, request, analysis)} · 区间 ${intervalFmt(ci, request, analysis)}`));
+  const caption = element('p', 'chart-caption', `估计值 ${differenceFmt(estimate, request, analysis)} · 区间 ${intervalFmt(ci, request, analysis)} · ${thresholdDescription}`);
+  caption.id = 'estimate-chart-caption';
+  target.append(caption);
 }
 
 function renderQuartileChart(target, analysis) {
@@ -702,7 +752,8 @@ function renderQuartileChart(target, analysis) {
   const domain = numericDomain(valid.flatMap((row) => [row.q1, row.median, row.q3]));
   const x = (value) => 230 + ((value - domain[0]) / (domain[1] - domain[0])) * 420;
   const height = 92 + valid.length * 58;
-  const svg = svgElement('svg', { viewBox: `0 0 720 ${height}`, role: 'img', 'aria-label': '各组及配对差值的四分位数摘要' });
+  const seriesDescription = valid.map((row) => `${chartLabel(row.series_id, analysis)}：Q1 ${fmt(row.q1, 2)}，中位数 ${fmt(row.median, 2)}，Q3 ${fmt(row.q3, 2)}`).join('；');
+  const svg = svgElement('svg', { viewBox: `0 0 720 ${height}`, role: 'img', 'aria-label': `各组及配对差值的四分位数摘要。${seriesDescription}` });
   svg.append(svgElement('text', { x: 28, y: 26, class: 'chart-title' }, 'Q1 — 中位数 — Q3（R7 线性插值）'));
   valid.forEach((row, index) => {
     const y = 72 + index * 58;
@@ -716,6 +767,7 @@ function renderQuartileChart(target, analysis) {
     svg.append(svgElement('text', { x: 650, y: y + 22, class: 'chart-small', 'text-anchor': 'end' }, fmt(row.q3, 2)));
   });
   target.append(svg, element('p', 'chart-caption', '图中只展示四分位数摘要，不绘制参与者级原始观测。'));
+  appendGroupTable(target, '图表数值摘要', ['序列', '第一四分位数 Q1', '中位数', '第三四分位数 Q3'], valid.map((row) => [chartLabel(row.series_id, analysis), fmt(row.q1, 2), fmt(row.median, 2), fmt(row.q3, 2)]));
 }
 
 function renderFrequencyChart(target, analysis) {
@@ -732,7 +784,8 @@ function renderFrequencyChart(target, analysis) {
   const plot = { left: 62, top: 44, width: 590, height: 150 };
   const groupWidth = plot.width / bins;
   const barWidth = groupWidth / Math.max(safeSeries.length + 1, 2);
-  const svg = svgElement('svg', { viewBox: '0 0 720 250', role: 'img', 'aria-label': '按共同区间分箱的观测频数' });
+  const seriesLabels = safeSeries.map((row) => chartLabel(row.series_id, analysis));
+  const svg = svgElement('svg', { viewBox: '0 0 720 250', role: 'img', 'aria-label': `按共同区间分箱的观测频数图。${bins} 个区间，范围 ${fmt(edges[0], 2)} 至 ${fmt(edges[bins], 2)}；序列：${seriesLabels.join('、')}。详细频数可展开查看。` });
   svg.append(svgElement('text', { x: 62, y: 24, class: 'chart-title' }, '频数 · 各序列共用分箱边界'));
   svg.append(svgElement('line', { x1: plot.left, y1: plot.top + plot.height, x2: plot.left + plot.width, y2: plot.top + plot.height, class: 'chart-axis-line' }));
   safeSeries.forEach((row, seriesIndex) => {
@@ -749,6 +802,16 @@ function renderFrequencyChart(target, analysis) {
   svg.append(svgElement('text', { x: plot.left + plot.width, y: 220, class: 'chart-axis', 'text-anchor': 'end' }, fmt(edges[bins], 2)));
   target.append(svg);
   addLegend(target, safeSeries.map((row, index) => ({ id: colors[row.series_id] ? row.series_id : index === 0 ? 'before' : index === 1 ? 'after' : 'difference', label: chartLabel(row.series_id, analysis) })));
+  target.append(element('p', 'chart-caption', `共 ${bins} 个共同分箱，覆盖 ${fmt(edges[0], 2)} 至 ${fmt(edges[bins], 2)}；下方可查看各区间的聚合频数。`));
+  const tableDetails = element('details', 'chart-data-details');
+  tableDetails.append(element('summary', '', '查看各区间频数表'));
+  const tableHeaders = ['数值区间', ...seriesLabels];
+  const tableRows = Array.from({ length: bins }, (_, index) => [
+    `${fmt(edges[index], 2)} – ${fmt(edges[index + 1], 2)}`,
+    ...safeSeries.map((row) => fmt(row.counts[index], 0)),
+  ]);
+  appendGroupTable(tableDetails, '聚合频数', tableHeaders, tableRows);
+  target.append(tableDetails);
 }
 
 function renderChart(analysis, request) {
@@ -873,15 +936,35 @@ function downloadReport() {
 }
 
 async function refreshSelected() {
-  if (selectedRunId) await selectRun(selectedRunId, { updateUrl: false });
+  if (selectedRunId) await selectRun(selectedRunId, { updateUrl: false, announce: true, focusOnError: true });
   await loadRuns();
 }
 
-document.querySelectorAll('[data-chart]').forEach((tab) => {
-  tab.addEventListener('click', () => {
-    activeChart = tab.dataset.chart;
-    document.querySelectorAll('[data-chart]').forEach((item) => item.setAttribute('aria-selected', String(item === tab)));
-    renderChart(selectedSnapshot?.analysis, selectedSnapshot?.request);
+const chartTabs = Array.from(document.querySelectorAll('[data-chart]'));
+function activateChartTab(tab, moveFocus = false) {
+  activeChart = tab.dataset.chart;
+  for (const item of chartTabs) {
+    const selected = item === tab;
+    item.setAttribute('aria-selected', String(selected));
+    item.tabIndex = selected ? 0 : -1;
+  }
+  byId('chart-content').setAttribute('aria-labelledby', tab.id);
+  renderChart(selectedSnapshot?.analysis, selectedSnapshot?.request);
+  if (moveFocus) tab.focus();
+  announceStatus(`已切换到${tab.textContent.trim()}图表。`);
+}
+
+chartTabs.forEach((tab, index) => {
+  tab.addEventListener('click', () => activateChartTab(tab));
+  tab.addEventListener('keydown', (event) => {
+    let nextIndex = index;
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % chartTabs.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + chartTabs.length) % chartTabs.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = chartTabs.length - 1;
+    else return;
+    event.preventDefault();
+    activateChartTab(chartTabs[nextIndex], true);
   });
 });
 byId('refresh-runs').addEventListener('click', () => loadRuns());
@@ -902,8 +985,8 @@ byId('copy-run-id').addEventListener('click', async (event) => {
 
 loadRuns();
 setInterval(() => {
-  if (selectedRunId && !document.hidden) selectRun(selectedRunId, { updateUrl: false });
+  if (selectedRunId && !document.hidden) selectRun(selectedRunId, { updateUrl: false, announce: false });
 }, 4000);
 setInterval(() => {
-  if (!document.hidden) loadRuns();
+  if (!document.hidden) loadRuns({ announce: false });
 }, 12000);

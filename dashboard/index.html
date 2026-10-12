@@ -32,7 +32,7 @@
       <header class="topbar">
         <div class="breadcrumb"><span>科研证据裁决</span><b>/</b><strong>独立工作台</strong></div>
         <div class="top-actions">
-          <span id="live-state" class="live-state"><i></i>本地实时数据</span>
+          <span id="live-state" class="live-state"><i aria-hidden="true"></i><span id="live-state-label">本地实时数据</span></span>
           <button id="refresh-current" class="secondary-button" type="button">刷新结果</button>
         </div>
       </header>
@@ -57,7 +57,7 @@
         <section class="run-heading">
           <div>
             <div class="run-title-line"><span id="state-chip" class="state-chip">读取中</span><span id="run-updated" class="run-updated"></span></div>
-            <h2 id="run-title">运行详情</h2>
+            <h2 id="run-title" tabindex="-1" aria-describedby="run-subtitle">运行详情</h2>
             <p id="run-subtitle" class="run-subtitle"></p>
             <details id="error-diagnostic" class="error-diagnostic" hidden>
               <summary>排查信息（可复制给维护者）</summary>
@@ -84,16 +84,17 @@
             <span class="section-index">03 / CHARTS</span>
           </div>
           <div class="chart-tabs" role="tablist" aria-label="统计图表类型">
-            <button type="button" role="tab" data-chart="estimate" aria-selected="true">估计与阈值</button>
-            <button type="button" role="tab" data-chart="quartiles" aria-selected="false">分位数带</button>
-            <button type="button" role="tab" data-chart="frequency" aria-selected="false">频数分布</button>
+            <button id="chart-tab-estimate" type="button" role="tab" data-chart="estimate" aria-controls="chart-content" aria-selected="true" tabindex="0">估计与阈值</button>
+            <button id="chart-tab-quartiles" type="button" role="tab" data-chart="quartiles" aria-controls="chart-content" aria-selected="false" tabindex="-1">分位数带</button>
+            <button id="chart-tab-frequency" type="button" role="tab" data-chart="frequency" aria-controls="chart-content" aria-selected="false" tabindex="-1">频数分布</button>
           </div>
-          <div id="chart-content" class="chart-content" role="tabpanel" aria-live="polite"></div>
+          <div id="chart-content" class="chart-content" role="tabpanel" aria-labelledby="chart-tab-estimate" tabindex="0"></div>
         </section>
 
         <footer class="page-footer"><span>科研证据裁决工作台</span><span id="refresh-time">自动刷新已开启</span></footer>
       </div>
     </main>
   </div>
+  <div id="workbench-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 </body>
 </html>

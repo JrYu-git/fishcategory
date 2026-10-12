@@ -192,7 +192,7 @@ function classifyToolError(message, rawCode) {
   if (/workspace|file path|directory|ENOENT|EACCES|EPERM|ENOTDIR|EISDIR|ENOSPC/iu.test(message)) return 'WORKSPACE';
   if (/already exists|already saved|conflict|concurrent|does not match|do not match|changed after|SHA-?256|different .*record/iu.test(message)) return 'CONFLICT';
   if (/incomplete|missing (?:a |the |required )?(?:analysis|profile|request|statistical|verdict|stage)|must first|before (?:saving|running|using)/iu.test(message)) return 'INCOMPLETE_RUN';
-  if (/must be|is required|are required|must contain|must name|choose either|provide both|only supports|not supported|unsupported|invalid (?:argument|parameter|run_id)|run_id/iu.test(message)) return 'PARAMETER';
+  if (/must be|is required|are required|must contain|must name|choose either|provide both|only supports|supports .* only|not supported|unsupported|invalid (?:argument|parameter|run_id)|run_id/iu.test(message)) return 'PARAMETER';
   if (/CSV|column|header|row|group|observation|numeric|measurement|pairing|statistical result|confidence interval|effect size|missing value/iu.test(message)) return 'DATA';
   return STABLE_ERROR_CODES.has(candidate) ? candidate : 'TOOL_EXECUTION_FAILED';
 }
