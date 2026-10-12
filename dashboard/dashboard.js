@@ -348,6 +348,36 @@ function addKeyValue(parent, label, value) {
   parent.append(item);
 }
 
+function renderImportProvenance(card, profile) {
+  const provenance = profile?.import_provenance;
+  if (!provenance || typeof provenance !== 'object') return;
+  const section = element('section', 'group-analysis-section import-provenance');
+  section.append(element('h3', '', '数据转换来源'));
+  const transformation = provenance.transformation;
+  if (provenance.input_mode === 'controlled_pre_post' && transformation) {
+    section.append(element('p', '', '转换方法：两组两时点变化分数差异（先计算每个单位的随访−基线，再比较干预组与对照组的平均变化）。'));
+    section.append(element('p', '', `组别：干预组 ${transformation.intervention_group || '未提供'}，对照组 ${transformation.control_group || '未提供'}；时间点：基线 ${transformation.baseline_time || '未提供'}，随访 ${transformation.followup_time || '未提供'}。`));
+    section.append(element('p', '', `配对单位列：${transformation.unit_column || '未提供'} · 缺失变化单位：${fmt(transformation.incomplete_unit_count, 0)}。`));
+    section.append(element('p', 'group-analysis-note', '这估计的是两组平均变化的差异，不是 ANCOVA 或混合效应模型。非随机研究的因果解释还需要平行趋势等假设；本工具不会检验或证明这些假设。'));
+  } else {
+    const modeLabel = provenance.input_mode === 'two_files' ? '两份 CSV 合并为长表'
+      : provenance.input_mode === 'wide' ? '宽表转换为长表' : `其他转换（${provenance.input_mode || '方式未记录'}）`;
+    section.append(element('p', '', `转换方法：${modeLabel}。转换记录包含源文件哈希；画像时已核对源文件未发生变化。`));
+    if (Number.isInteger(provenance.before_rows) && Number.isInteger(provenance.after_rows)) {
+      const sources = Array.isArray(provenance.source_files) ? provenance.source_files : [];
+      const structuralRows = sources.reduce((sum, source) => sum + (Number.isInteger(source.structural_tail_rows) ? source.structural_tail_rows : 0), 0);
+      section.append(element('p', '', `来源行数：${provenance.before_rows} + ${provenance.after_rows}；结构性尾部空位：${structuralRows} 行。`));
+    }
+  }
+  const sources = Array.isArray(provenance.source_files) ? provenance.source_files : [];
+  for (const source of sources) {
+    const fileName = String(source?.path || '未知文件').split(/[\\/]/u).pop();
+    const group = source?.group ? ` · 组别 ${source.group}` : '';
+    section.append(element('p', 'import-source', `来源${group}：${fileName} · SHA-256 ${source?.sha256 || '未提供'}`));
+  }
+  card.append(section);
+}
+
 function renderProfile(profile, request, analysis) {
   const card = byId('profile-card');
   card.replaceChildren(cardHeading('DATA QUALITY', '数据画像', '用于复核纳入情况和数据结构'));
@@ -369,6 +399,7 @@ function renderProfile(profile, request, analysis) {
   }
   appendList(card, '数据质量问题', profile.issues, 'text-list issue-list');
   appendList(card, '注意事项', profile.warnings, 'text-list warning-list');
+  renderImportProvenance(card, profile);
   if (request) {
     const plan = element('div', 'plan-strip');
     plan.append(element('span', 'eyebrow', '已保存的分析计划'));
@@ -465,6 +496,49 @@ function renderGroupAnalysis(parent, groupAnalysis, request) {
   appendParagraph(parent, `多重比较方法：${groupAnalysis.multiplicity.p_value_method}；置信区间：${groupAnalysis.multiplicity.confidence_interval_method}。整体检验用于判断是否存在组间差异；实际意义裁决使用预先选定主比较的同时置信区间与阈值对照。`, 'group-analysis-note');
 }
 
+function renderSupplementaryStatistics(card, analysis, request) {
+  const standardized = analysis.standardized_effect;
+  if (standardized) {
+    const section = element('section', 'group-analysis-section');
+    section.append(element('h3', '', '标准化效应量补充（Hedges g）'));
+    const interval = standardized.confidence_interval;
+    const validInterval = Array.isArray(interval) && interval.length === 2 && interval.every(finite);
+    if (finite(standardized.hedges_g) && validInterval) {
+      const confidence = Math.round((1 - (finite(analysis.alpha) ? analysis.alpha : 0.05)) * 100);
+      section.append(element('p', '', `Hedges g = ${fmt(standardized.hedges_g)}；${confidence}% 近似置信区间 [${fmt(interval[0])}, ${fmt(interval[1])}]。`));
+      section.append(element('p', 'group-analysis-note', '该标准化效应量便于跨量表比较；区间使用正态近似，属于补充摘要。是否达到实际意义标准仍依据原始单位的均值差区间与预设阈值判断。'));
+    } else {
+      const reason = standardized.method === 'undefined_zero_standardizer'
+        ? '标准化分母为零或效应量无法定义。'
+        : standardized.method === 'not_estimable_small_df'
+          ? '可用自由度太小，无法估计该效应量。'
+          : '当前记录没有可用的有限效应量区间。';
+      section.append(element('p', '', reason));
+    }
+    card.append(section);
+  }
+
+  if (analysis.missing_sensitivity) {
+    const item = analysis.missing_sensitivity;
+    const section = element('section', 'group-analysis-section');
+    section.append(element('h3', '', '缺失值的量程界限敏感性'));
+    section.append(element('p', '', `在用户预先提供的结局量程 [${fmt(item.scale_minimum)}, ${fmt(item.scale_maximum)}]${unit(request)} 内，将缺失值分别放在最不利和最有利端点后，均值差界限为 [${fmt(item.lower_bound)}, ${fmt(item.upper_bound)}]${unit(request)}。`));
+    section.append(element('p', '', `涉及 ${fmt(item.missing_measurement_count, 0)} 个缺失测量值。`));
+    section.append(element('p', 'group-analysis-note', '这是量程端点下的确定性极端界限，不是置信区间、插补结果或缺失机制分析；它不自动替代主分析，也不自动改变裁决。'));
+    card.append(section);
+  }
+
+  if (analysis.distribution_diagnostics?.length) {
+    const labelFor = (id) => id === 'before' ? analysis.before_column || '前测 / 参考组'
+      : id === 'after' ? analysis.after_column || '后测 / 比较组'
+        : id === 'difference' ? '配对差值' : id || '未标记序列';
+    appendGroupTable(card, '分布与异常值描述诊断', ['序列', 'n', '最小值', '最大值', 'IQR 下围栏', 'IQR 上围栏', '围栏外计数', '偏度'], analysis.distribution_diagnostics.map((item) => [
+      labelFor(item.series_id), fmt(item.n, 0), fmt(item.minimum), fmt(item.maximum), fmt(item.iqr_lower_fence), fmt(item.iqr_upper_fence), fmt(item.outlier_count, 0), fmt(item.moment_skewness),
+    ]));
+    appendParagraph(card, 'IQR 围栏外计数和偏度是描述性诊断，不是正式正态性检验；系统不会据此自动删除观测或切换主分析方法。', 'group-analysis-note');
+  }
+}
+
 function renderAnalysis(analysis, request) {
   const card = byId('analysis-card');
   card.replaceChildren(cardHeading('STATISTICAL ANALYSIS', '统计结果', '查看主分析估计、区间和敏感性分析'));
@@ -484,6 +558,7 @@ function renderAnalysis(analysis, request) {
   addKeyValue(metrics, '分析方法', analysis.method_id || '未提供');
   card.append(metrics);
   renderGroupAnalysis(card, analysis.group_analysis, request);
+  renderSupplementaryStatistics(card, analysis, request);
   if (analysis.notes?.length) appendList(card, '方法说明', analysis.notes, 'text-list');
   if (analysis.sensitivity_analyses?.length) {
     const sensitivity = element('div', 'sensitivity-list');
@@ -497,7 +572,6 @@ function renderAnalysis(analysis, request) {
     }
     card.append(sensitivity);
   }
-  if (analysis.distribution_diagnostics?.length) appendList(card, '分布诊断', analysis.distribution_diagnostics.map((item) => typeof item === 'string' ? item : `${item.label || item.name || '诊断'}：${item.summary || item.status || '已记录'}`), 'text-list');
 }
 
 function chartLabel(seriesId, analysis) {
@@ -630,6 +704,7 @@ function markdownReport(snapshot) {
   const verdict = snapshot.verdict || {};
   const markdownCell = (value) => String(value ?? '').replace(/\|/gu, '\\|').replace(/[\r\n]+/gu, ' ');
   const ci = Array.isArray(analysis.mean_difference_ci) ? analysis.mean_difference_ci.map((value) => fmt(value)).join('–') : '未提供';
+  const explanations = decisionInterpretations(request, analysis, verdict);
   const lines = [
     '# 科研证据裁决报告', '', `- 运行 ID：${snapshot.run_id}`,
     `- 研究设计：${designLabels[profile.design || analysis.design] || profile.design || analysis.design || '未提供'}`,
@@ -641,11 +716,69 @@ function markdownReport(snapshot) {
     `- 效应量：${analysis.effect_size_name || '未提供'} ${fmt(analysis.effect_size)}`,
     `- 实际意义阈值：${fmt(request.meaningful_improvement_threshold)} ${request.outcome_unit || ''}`,
     `- 裁决：${verdictLabels[verdict.category] || verdict.category || '尚未保存'}`,
+    '', '## 专业解释', '', explanations.professional,
+    '', '## 通俗说明', '', explanations.plain,
     '', '## 裁决摘要', '', verdict.summary || '尚未保存裁决。', '', '## 裁决依据',
     ...(verdict.reasons || []).map((item) => `- ${item}`), '', '## 局限',
     ...(verdict.limitations || []).map((item) => `- ${item}`), '', '## 下一步', '', verdict.next_step || '未提供', '',
     '本报告基于保存的汇总统计结果；请结合研究设计和数据质量解释，不将观察性前后变化直接表述为因果效果。',
   ];
+  const addReportSection = (title, items) => {
+    if (items.length) lines.splice(lines.length - 1, 0, '', `## ${title}`, ...items);
+  };
+  if (profile.import_provenance && typeof profile.import_provenance === 'object') {
+    const provenance = profile.import_provenance;
+    const sources = Array.isArray(provenance.source_files) ? provenance.source_files : [];
+    const items = [];
+    if (provenance.input_mode === 'controlled_pre_post' && provenance.transformation) {
+      const transformation = provenance.transformation;
+      items.push('- 方法：两组两时点变化分数差异（干预组平均变化 − 对照组平均变化）。');
+      items.push(`- 组别与时间：干预组 ${markdownCell(transformation.intervention_group)}；对照组 ${markdownCell(transformation.control_group)}；基线 ${markdownCell(transformation.baseline_time)}；随访 ${markdownCell(transformation.followup_time)}。`);
+      items.push(`- 配对单位列：${markdownCell(transformation.unit_column)}；缺失变化单位：${fmt(transformation.incomplete_unit_count, 0)}。`);
+      items.push('- 因果边界：非随机研究需要有依据的平行趋势等假设；变化分数比较本身不证明因果。');
+    } else {
+      const modeLabel = provenance.input_mode === 'two_files' ? '两份 CSV 合并为长表'
+        : provenance.input_mode === 'wide' ? '宽表转换为长表' : `其他转换（${provenance.input_mode || '方式未记录'}）`;
+      items.push(`- 转换方式：${modeLabel}。`);
+      const structuralRows = sources.reduce((sum, source) => sum + (Number.isInteger(source.structural_tail_rows) ? source.structural_tail_rows : 0), 0);
+      items.push(`- 转换行数：${fmt(provenance.before_rows, 0)} + ${fmt(provenance.after_rows, 0)}；尾部结构空位：${structuralRows}。`);
+    }
+    for (const source of sources) {
+      const fileName = String(source?.path || '').split(/[\\/]/u).pop() || '未知文件';
+      items.push(`- 来源${source.group ? `（${markdownCell(source.group)}）` : ''}：${markdownCell(fileName)}；SHA-256：${source.sha256 || '未提供'}`);
+    }
+    addReportSection('数据转换来源', items);
+  }
+  if (analysis.missing_sensitivity) {
+    const item = analysis.missing_sensitivity;
+    addReportSection('缺失值量程界限敏感性', [
+      `- 声明量程：${fmt(item.scale_minimum)}–${fmt(item.scale_maximum)} ${request.outcome_unit || ''}`,
+      `- 均值差极端界限：[${fmt(item.lower_bound)}, ${fmt(item.upper_bound)}] ${request.outcome_unit || ''}`,
+      `- 缺失测量值：${fmt(item.missing_measurement_count, 0)}`,
+      '- 说明：这是量程端点下的确定性界限，不是置信区间或插补结果，也不自动改变主分析裁决。',
+    ]);
+  }
+  if (analysis.standardized_effect) {
+    const item = analysis.standardized_effect;
+    const effectCi = item.confidence_interval;
+    const validEffectCi = Array.isArray(effectCi) && effectCi.length === 2 && effectCi.every(finite);
+    const confidence = Math.round((1 - (finite(analysis.alpha) ? analysis.alpha : 0.05)) * 100);
+    const items = validEffectCi && finite(item.hedges_g)
+      ? [`- Hedges g：${fmt(item.hedges_g)}`, `- ${confidence}% 近似置信区间：[${fmt(effectCi[0])}, ${fmt(effectCi[1])}]`, '- 方法：正态近似；该区间只作标准化效应补充，不决定原始单位阈值裁决。']
+      : [`- 无法估计 Hedges g 及其区间（${item.method || '原因未记录'}）。`];
+    addReportSection('标准化效应量补充', items);
+  }
+  if (analysis.distribution_diagnostics?.length) {
+    const labelFor = (id) => id === 'before' ? analysis.before_column || '前测 / 参考组'
+      : id === 'after' ? analysis.after_column || '后测 / 比较组'
+        : id === 'difference' ? '配对差值' : id || '未标记序列';
+    addReportSection('分布与异常值描述诊断', [
+      '| 序列 | n | 最小值 | 最大值 | IQR 下围栏 | IQR 上围栏 | 围栏外计数 | 偏度 |',
+      '|---|---:|---:|---:|---:|---:|---:|---:|',
+      ...analysis.distribution_diagnostics.map((item) => `| ${markdownCell(labelFor(item.series_id))} | ${fmt(item.n, 0)} | ${fmt(item.minimum)} | ${fmt(item.maximum)} | ${fmt(item.iqr_lower_fence)} | ${fmt(item.iqr_upper_fence)} | ${fmt(item.outlier_count, 0)} | ${fmt(item.moment_skewness)} |`),
+      '', 'IQR 围栏外计数和偏度属于描述性诊断，不是正式正态性检验；系统不会据此自动删除观测或切换主分析方法。',
+    ]);
+  }
   if (analysis.group_analysis) {
     const groups = analysis.group_analysis;
     lines.splice(lines.length - 1, 0,

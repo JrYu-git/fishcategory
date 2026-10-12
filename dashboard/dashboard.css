@@ -163,6 +163,7 @@ h1 { margin-bottom: 8px; font-size: clamp(26px, 3vw, 36px); font-weight: 650; le
 .group-analysis-section h3 { margin: 0 0 8px; color: #dbe7f2; font-size: 12px; }
 .group-analysis-section p, .group-analysis-note { color: var(--muted); font-size: 10px; line-height: 1.7; }
 .group-analysis-section p { margin: 4px 0; }
+.import-source { overflow-wrap: anywhere; }
 .group-analysis-note { margin-top: 12px; }
 .group-analysis-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 10px; }
 .group-analysis-table th, .group-analysis-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
