@@ -3,56 +3,421 @@
   "title": "User-confirmed analysis request",
   "type": "object",
   "required": [
-    "run_id", "file_path", "file_sha256", "import_provenance", "before_column", "after_column", "design", "data_layout", "group_column", "value_column", "group_labels", "pairing_key", "pairing_basis",
-    "row_order_confirmed", "outcome_name", "outcome_unit", "outcome_range", "meaningful_improvement_threshold", "improvement_direction",
-    "threshold_predeclared", "allow_incomplete_cases", "missing_sensitivity_policy", "alpha", "study_suitability", "archive_input_snapshot", "warnings", "saved_at"
+    "run_id",
+    "file_path",
+    "file_sha256",
+    "import_provenance",
+    "before_column",
+    "after_column",
+    "design",
+    "data_layout",
+    "group_column",
+    "value_column",
+    "group_labels",
+    "pairing_key",
+    "pairing_basis",
+    "row_order_confirmed",
+    "outcome_name",
+    "outcome_unit",
+    "outcome_range",
+    "meaningful_improvement_threshold",
+    "improvement_direction",
+    "threshold_predeclared",
+    "allow_incomplete_cases",
+    "missing_sensitivity_policy",
+    "alpha",
+    "study_suitability",
+    "archive_input_snapshot",
+    "warnings",
+    "saved_at"
   ],
   "properties": {
-    "run_id": {"type": "string", "format": "uuid"},
-    "file_path": {"type": "string", "minLength": 1},
-    "file_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "import_provenance": {"type": ["object", "null"]},
-    "before_column": {"type": "string", "minLength": 1},
-    "after_column": {"type": "string", "minLength": 1},
-    "design": {"enum": ["paired", "independent"]},
-    "data_layout": {"enum": ["wide", "long"]},
-    "group_column": {"type": ["string", "null"]},
-    "value_column": {"type": ["string", "null"]},
-    "group_labels": {"type": ["array", "null"], "items": {"type": "string", "minLength": 1}, "minItems": 2, "maxItems": 8, "uniqueItems": true},
-    "pairing_key": {"type": ["string", "null"]},
-    "pairing_basis": {"enum": ["id_column", "user_confirmed_row_order", "not_applicable"]},
-    "row_order_confirmed": {"type": "boolean"},
-    "outcome_name": {"type": "string", "minLength": 1},
-    "outcome_unit": {"type": "string", "minLength": 1},
-    "outcome_range": {
-      "oneOf": [
-        {"type": "null"},
-        {"type": "object", "required": ["minimum", "maximum"], "properties": {
-          "minimum": {"type": "number"}, "maximum": {"type": "number"}
-        }, "additionalProperties": false}
+    "run_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "file_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "file_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "import_provenance": {
+      "type": [
+        "object",
+        "null"
       ]
     },
-    "meaningful_improvement_threshold": {"type": "number", "exclusiveMinimum": 0},
-    "improvement_direction": {"enum": ["increase", "decrease"]},
-    "threshold_predeclared": {"type": "boolean"},
-    "allow_incomplete_cases": {"type": "boolean"},
-    "missing_sensitivity_policy": {"enum": ["none", "scale_bounds"]},
-    "alpha": {"type": "number", "minimum": 1e-12, "exclusiveMaximum": 1},
+    "before_column": {
+      "type": "string",
+      "minLength": 1
+    },
+    "after_column": {
+      "type": "string",
+      "minLength": 1
+    },
+    "design": {
+      "enum": [
+        "paired",
+        "independent"
+      ]
+    },
+    "data_layout": {
+      "enum": [
+        "wide",
+        "long"
+      ]
+    },
+    "group_column": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "value_column": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "group_labels": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 2,
+      "maxItems": 8,
+      "uniqueItems": true
+    },
+    "pairing_key": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pairing_basis": {
+      "enum": [
+        "id_column",
+        "user_confirmed_row_order",
+        "not_applicable"
+      ]
+    },
+    "row_order_confirmed": {
+      "type": "boolean"
+    },
+    "outcome_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "outcome_unit": {
+      "type": "string",
+      "minLength": 1
+    },
+    "outcome_range": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "minimum",
+            "maximum"
+          ],
+          "properties": {
+            "minimum": {
+              "type": "number"
+            },
+            "maximum": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "meaningful_improvement_threshold": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "improvement_direction": {
+      "enum": [
+        "increase",
+        "decrease"
+      ]
+    },
+    "threshold_predeclared": {
+      "type": "boolean"
+    },
+    "allow_incomplete_cases": {
+      "type": "boolean"
+    },
+    "missing_sensitivity_policy": {
+      "enum": [
+        "none",
+        "scale_bounds"
+      ]
+    },
+    "alpha": {
+      "type": "number",
+      "minimum": 1E-12,
+      "exclusiveMaximum": 1
+    },
     "study_suitability": {
       "type": "object",
-      "required": ["outcome_type", "experimental_unit", "independent_units_confirmed", "no_unmodeled_clustering_confirmed", "no_additional_repeated_measures_confirmed"],
+      "required": [
+        "outcome_type",
+        "experimental_unit",
+        "independent_units_confirmed",
+        "no_unmodeled_clustering_confirmed",
+        "no_additional_repeated_measures_confirmed"
+      ],
       "properties": {
-        "outcome_type": {"enum": ["continuous", "binary"]},
-        "experimental_unit": {"type": "string", "minLength": 1},
-        "independent_units_confirmed": {"const": true},
-        "no_unmodeled_clustering_confirmed": {"const": true},
-        "no_additional_repeated_measures_confirmed": {"const": true}
+        "outcome_type": {
+          "enum": [
+            "continuous",
+            "binary"
+          ]
+        },
+        "experimental_unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "independent_units_confirmed": {
+          "const": true
+        },
+        "no_unmodeled_clustering_confirmed": {
+          "const": true
+        },
+        "no_additional_repeated_measures_confirmed": {
+          "const": true
+        }
       },
       "additionalProperties": false
     },
-    "archive_input_snapshot": {"type": "boolean"},
-    "warnings": {"type": "array", "items": {"type": "string"}},
-    "saved_at": {"type": "string", "format": "date-time"}
+    "archive_input_snapshot": {
+      "type": "boolean"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "saved_at": {
+      "type": "string",
+      "format": "date-time"
+    }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "then": {
+        "properties": {
+          "group_column": {
+            "type": "null"
+          },
+          "pairing_basis": {
+            "enum": [
+              "id_column",
+              "user_confirmed_row_order"
+            ]
+          },
+          "group_labels": {
+            "type": "null"
+          },
+          "data_layout": {
+            "const": "wide"
+          },
+          "study_suitability": {
+            "properties": {
+              "outcome_type": {
+                "const": "continuous"
+              }
+            }
+          },
+          "value_column": {
+            "type": "null"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "design": {
+            "const": "paired"
+          }
+        }
+      }
+    },
+    {
+      "then": {
+        "properties": {
+          "pairing_basis": {
+            "const": "not_applicable"
+          },
+          "row_order_confirmed": {
+            "const": false
+          },
+          "pairing_key": {
+            "type": "null"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "design": {
+            "const": "independent"
+          }
+        }
+      }
+    },
+    {
+      "then": {
+        "properties": {
+          "group_labels": {
+            "type": "null"
+          },
+          "value_column": {
+            "type": "null"
+          },
+          "group_column": {
+            "type": "null"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "data_layout": {
+            "const": "wide"
+          }
+        }
+      }
+    },
+    {
+      "then": {
+        "properties": {
+          "group_labels": {
+            "minItems": 2,
+            "uniqueItems": true,
+            "type": "array",
+            "maxItems": 8
+          },
+          "value_column": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "design": {
+            "const": "independent"
+          },
+          "group_column": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "data_layout": {
+            "const": "long"
+          }
+        }
+      }
+    },
+    {
+      "then": {
+        "properties": {
+          "design": {
+            "const": "paired"
+          },
+          "row_order_confirmed": {
+            "const": false
+          },
+          "pairing_key": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "pairing_basis": {
+            "const": "id_column"
+          }
+        }
+      }
+    },
+    {
+      "then": {
+        "properties": {
+          "design": {
+            "const": "paired"
+          },
+          "row_order_confirmed": {
+            "const": true
+          },
+          "pairing_key": {
+            "type": "null"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "pairing_basis": {
+            "const": "user_confirmed_row_order"
+          }
+        }
+      }
+    },
+    {
+      "then": {
+        "properties": {
+          "missing_sensitivity_policy": {
+            "const": "none"
+          },
+          "design": {
+            "const": "independent"
+          },
+          "outcome_range": {
+            "type": "null"
+          },
+          "meaningful_improvement_threshold": {
+            "maximum": 1
+          },
+          "group_labels": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minItems": 2,
+                "uniqueItems": true,
+                "type": "array",
+                "maxItems": 2
+              }
+            ]
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "study_suitability": {
+            "properties": {
+              "outcome_type": {
+                "const": "binary"
+              }
+            }
+          }
+        },
+        "required": [
+          "study_suitability"
+        ]
+      }
+    }
+  ]
 }

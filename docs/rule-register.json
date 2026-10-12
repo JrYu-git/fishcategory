@@ -8,9 +8,25 @@
       ],
       "applicability": "One continuous outcome measured on explicitly matched experimental units; differences are after minus before.",
       "implementation": "scripts/run_stats.py: scipy.stats.ttest_rel and the t interval for the mean within-unit difference.",
-      "parameters": ["alpha", "before_column", "after_column", "pairing_key or user-confirmed row order"],
-      "output_fields": ["mean_difference_after_minus_before", "mean_difference_ci", "statistic", "degrees_of_freedom", "p_value", "effect_size_name", "effect_size"],
-      "limitations": ["Requires valid paired measurements and an appropriate t model for within-unit differences.", "The tool does not assess outliers, repeated-measure structures, or missingness mechanisms."]
+      "parameters": [
+        "alpha",
+        "before_column",
+        "after_column",
+        "pairing_key or user-confirmed row order"
+      ],
+      "output_fields": [
+        "mean_difference_after_minus_before",
+        "mean_difference_ci",
+        "statistic",
+        "degrees_of_freedom",
+        "p_value",
+        "effect_size_name",
+        "effect_size"
+      ],
+      "limitations": [
+        "Requires valid paired measurements and an appropriate t model for within-unit differences.",
+        "The tool does not assess outliers, repeated-measure structures, or missingness mechanisms."
+      ]
     },
     {
       "id": "welch_t_test_mean_difference_v1",
@@ -19,9 +35,24 @@
       ],
       "applicability": "Two independent groups with a continuous outcome; unequal variances are allowed by the Welch procedure.",
       "implementation": "scripts/run_stats.py: scipy.stats.ttest_ind(equal_var=False) and the Welch-Satterthwaite degrees of freedom for the mean-difference interval.",
-      "parameters": ["alpha", "before_column", "after_column"],
-      "output_fields": ["mean_difference_after_minus_before", "mean_difference_ci", "statistic", "degrees_of_freedom", "p_value", "effect_size_name", "effect_size"],
-      "limitations": ["Observations must be independent within and between groups.", "The tool does not assess clustering, outliers, or repeated-measure structures."]
+      "parameters": [
+        "alpha",
+        "before_column",
+        "after_column"
+      ],
+      "output_fields": [
+        "mean_difference_after_minus_before",
+        "mean_difference_ci",
+        "statistic",
+        "degrees_of_freedom",
+        "p_value",
+        "effect_size_name",
+        "effect_size"
+      ],
+      "limitations": [
+        "Observations must be independent within and between groups.",
+        "The tool does not assess clustering, outliers, or repeated-measure structures."
+      ]
     },
     {
       "id": "fisher_exact_risk_difference_newcombe_v1",
@@ -31,9 +62,26 @@
       ],
       "applicability": "Two independent groups with a binary outcome coded exactly 0 for no event and 1 for event.",
       "implementation": "scripts/run_stats.py and scripts/run_stats_portable.py: two-sided Fisher exact test using probability ordering; risk difference is comparison-group event proportion minus reference-group event proportion; confidence interval combines the independent Wilson score intervals using Newcombe's method.",
-      "parameters": ["alpha", "reference group", "comparison group", "0/1 event coding"],
-      "output_fields": ["mean_before", "mean_after", "mean_difference_after_minus_before", "mean_difference_ci", "p_value", "effect_size_name", "effect_size"],
-      "limitations": ["Supports exactly two independent groups; paired binary, McNemar, and multi-group binary analyses are unsupported.", "The p-value uses Fisher's probability-ordering two-sided convention; no single test statistic or degrees of freedom is reported.", "The interval is an unadjusted per-outcome interval; cross-outcome multiplicity correction is not implemented."]
+      "parameters": [
+        "alpha",
+        "reference group",
+        "comparison group",
+        "0/1 event coding"
+      ],
+      "output_fields": [
+        "mean_before",
+        "mean_after",
+        "mean_difference_after_minus_before",
+        "mean_difference_ci",
+        "p_value",
+        "effect_size_name",
+        "effect_size"
+      ],
+      "limitations": [
+        "Supports exactly two independent groups; paired binary, McNemar, and multi-group binary analyses are unsupported.",
+        "The p-value uses Fisher's probability-ordering two-sided convention; no single test statistic or degrees of freedom is reported.",
+        "The interval is an unadjusted per-outcome interval; cross-outcome multiplicity correction is not implemented."
+      ]
     },
     {
       "id": "p_value_interpretation_asa_2016",
@@ -42,8 +90,15 @@
       ],
       "applicability": "Interpretation of reported p-values in all supported analyses.",
       "implementation": "The analysis output labels the test as two-sided and records the estimate, confidence interval, and effect size alongside p_value; the Agent instructions forbid interpreting p-values as practical importance or the probability that a hypothesis is true.",
-      "output_fields": ["mean_difference_after_minus_before", "mean_difference_ci", "p_value", "effect_size"],
-      "limitations": ["The two-sided p-value tests a zero mean difference, not the user-defined practical threshold."]
+      "output_fields": [
+        "mean_difference_after_minus_before",
+        "mean_difference_ci",
+        "p_value",
+        "effect_size"
+      ],
+      "limitations": [
+        "The two-sided p-value tests a zero mean difference, not the user-defined practical threshold."
+      ]
     },
     {
       "id": "confidence_interval_vs_recorded_threshold_v1",
@@ -52,9 +107,22 @@
       ],
       "applicability": "A positive user-defined smallest effect of interest and improvement direction are recorded in the analysis request.",
       "implementation": "plugin/tools/save_verdict.mjs: saveVerdict checks whether the saved two-sided confidence interval lies beyond or excludes the recorded threshold in the requested improvement direction.",
-      "parameters": ["meaningful_improvement_threshold", "improvement_direction", "confidence_level"],
-      "output_fields": ["category", "reasons", "limitations", "next_step"],
-      "limitations": ["A confidence-interval threshold rule is not a formal TOST equivalence test.", "A threshold selected after seeing results carries post-hoc selection risk.", "The rule does not establish that the study design or assumptions are valid."]
+      "parameters": [
+        "meaningful_improvement_threshold",
+        "improvement_direction",
+        "confidence_level"
+      ],
+      "output_fields": [
+        "category",
+        "reasons",
+        "limitations",
+        "next_step"
+      ],
+      "limitations": [
+        "A confidence-interval threshold rule is not a formal TOST equivalence test.",
+        "A threshold selected after seeing results carries post-hoc selection risk.",
+        "The rule does not establish that the study design or assumptions are valid."
+      ]
     },
     {
       "id": "wilcoxon_signed_rank_sensitivity_v1",
@@ -64,9 +132,21 @@
       ],
       "applicability": "Sensitivity analysis for explicitly paired continuous observations; the nonzero within-unit differences are assumed independent and symmetric about zero for the usual location interpretation.",
       "implementation": "scripts/statistics_support.py (used by run_stats.py and run_stats_portable.py): average ranks for tied absolute differences; exact conditional sign enumeration for up to 20 nonzero pairs; tie-aware normal approximation with continuity correction above that limit.",
-      "parameters": ["paired differences after minus before"],
-      "output_fields": ["statistic", "p_value", "p_value_method", "n_used", "effect_size"],
-      "limitations": ["Zeros are excluded using the Wilcox convention.", "The null concerns symmetry of the paired-difference distribution about zero; this p-value does not test a mean difference or practical threshold.", "The large-sample result is an approximation."]
+      "parameters": [
+        "paired differences after minus before"
+      ],
+      "output_fields": [
+        "statistic",
+        "p_value",
+        "p_value_method",
+        "n_used",
+        "effect_size"
+      ],
+      "limitations": [
+        "Zeros are excluded using the Wilcox convention.",
+        "The null concerns symmetry of the paired-difference distribution about zero; this p-value does not test a mean difference or practical threshold.",
+        "The large-sample result is an approximation."
+      ]
     },
     {
       "id": "paired_sign_test_sensitivity_v1",
@@ -75,9 +155,21 @@
       ],
       "applicability": "Sensitivity analysis for paired observations when only the direction of nonzero changes is used.",
       "implementation": "scripts/statistics_support.py (used by run_stats.py and run_stats_portable.py): two-sided exact binomial calculation for up to 50 nonzero pairs; continuity-corrected normal approximation above that limit.",
-      "parameters": ["paired differences after minus before"],
-      "output_fields": ["statistic", "p_value", "p_value_method", "n_used", "effect_size"],
-      "limitations": ["Zero differences are excluded.", "The test discards change magnitude and is often less powerful than methods that use magnitudes.", "The p-value does not test a mean difference or practical threshold."]
+      "parameters": [
+        "paired differences after minus before"
+      ],
+      "output_fields": [
+        "statistic",
+        "p_value",
+        "p_value_method",
+        "n_used",
+        "effect_size"
+      ],
+      "limitations": [
+        "Zero differences are excluded.",
+        "The test discards change magnitude and is often less powerful than methods that use magnitudes.",
+        "The p-value does not test a mean difference or practical threshold."
+      ]
     },
     {
       "id": "mann_whitney_u_sensitivity_v1",
@@ -87,9 +179,22 @@
       ],
       "applicability": "Sensitivity analysis for two independent samples; compares rank distributions, and a pure location interpretation requires additional similar-shape assumptions.",
       "implementation": "scripts/statistics_support.py (used by run_stats.py and run_stats_portable.py): average ranks for ties; exhaustive tie-aware label permutation when pooled n is at most 30 and the allocation count is at most 200,000; otherwise tie-corrected normal approximation with continuity correction.",
-      "parameters": ["before/control sample", "after/treatment sample"],
-      "output_fields": ["statistic", "p_value", "p_value_method", "n_used", "effect_size"],
-      "limitations": ["The null is equality of distributions, not equality of means.", "A significant rank test does not establish a practically meaningful mean difference.", "The large-sample result is an approximation."]
+      "parameters": [
+        "before/control sample",
+        "after/treatment sample"
+      ],
+      "output_fields": [
+        "statistic",
+        "p_value",
+        "p_value_method",
+        "n_used",
+        "effect_size"
+      ],
+      "limitations": [
+        "The null is equality of distributions, not equality of means.",
+        "A significant rank test does not establish a practically meaningful mean difference.",
+        "The large-sample result is an approximation."
+      ]
     },
     {
       "id": "aggregate_chart_data_v1",
@@ -98,9 +203,83 @@
       ],
       "applicability": "Descriptive visualization for the reported group measurements and paired differences.",
       "implementation": "scripts/statistics_support.py: linear-interpolated quartiles and shared-edge frequency bins; output contains summaries, not row identifiers or raw records.",
-      "parameters": ["included before/control values", "included after/treatment values", "study design"],
-      "output_fields": ["chart_data.series_summaries", "chart_data.histogram"],
-      "limitations": ["Charts are descriptive and do not change the inferential result or verdict.", "Small samples can make aggregate summaries revealing; artifacts remain local to the private workspace."]
+      "parameters": [
+        "included before/control values",
+        "included after/treatment values",
+        "study design"
+      ],
+      "output_fields": [
+        "chart_data.series_summaries",
+        "chart_data.histogram"
+      ],
+      "limitations": [
+        "Charts are descriptive and do not change the inferential result or verdict.",
+        "Small samples can make aggregate summaries revealing; artifacts remain local to the private workspace."
+      ]
+    },
+    {
+      "id": "welch_one_way_anova_holm_v1",
+      "source": [
+        "https://doi.org/10.1093/biomet/38.3-4.330",
+        "https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.f_oneway.html",
+        "https://www.jstor.org/stable/4615733"
+      ],
+      "applicability": "Three to eight independent groups with a continuous outcome, at least two usable observations and non-zero within-group variance in every group; all exact group labels, the reference group, and the primary comparison are specified before results are reviewed.",
+      "implementation": "scripts/run_stats.py and scripts/run_stats_portable.py: Welch one-way omnibus F test; all pairwise Welch mean contrasts; Holm step-down adjusted p-values and Bonferroni simultaneous confidence intervals. The primary contrast is oriented as comparison minus reference.",
+      "parameters": [
+        "alpha",
+        "group_column",
+        "value_column",
+        "all exact group_labels",
+        "reference group",
+        "pre-specified primary comparison"
+      ],
+      "output_fields": [
+        "group_analysis.omnibus",
+        "group_analysis.groups",
+        "group_analysis.pairwise_comparisons",
+        "group_analysis.primary_contrast",
+        "group_analysis.multiplicity",
+        "mean_difference_after_minus_before",
+        "mean_difference_ci",
+        "p_value"
+      ],
+      "limitations": [
+        "Requires independent observations and non-zero sample variance in every group; the workflow does not fit clustering or repeated-measure models.",
+        "Only the pre-specified primary contrast confidence interval is used for threshold adjudication; an omnibus p-value does not establish which groups differ.",
+        "Holm adjusted p-values and Bonferroni simultaneous intervals control the familywise error for this set of pairwise comparisons; comparisons across outcomes or separate runs are not adjusted.",
+        "Scale-bounds missing-data sensitivity is not available for multi-group analyses."
+      ]
+    },
+    {
+      "id": "difference_in_differences_change_scores_v1",
+      "source": [
+        "https://www.publichealth.columbia.edu/research/population-health-methods/difference-difference-estimation"
+      ],
+      "applicability": "Two independent groups with repeated continuous measurements at a confirmed baseline and follow-up; each unit has exactly one value at each selected time and belongs to one group.",
+      "implementation": "plugin/tools/normalize_controlled_prepost.mjs: validates unit/group/time keys, computes follow-up minus baseline for each unit, and writes an auditable long CSV plus source hashes; downstream primary analysis compares intervention minus control change scores with the two-group Welch method.",
+      "parameters": [
+        "unit_column",
+        "group_column",
+        "time_column",
+        "value_column",
+        "control_group",
+        "intervention_group",
+        "baseline_time",
+        "followup_time"
+      ],
+      "output_fields": [
+        "transformation.method_id",
+        "transformation.contrast",
+        "transformation.causal_limit",
+        "source_files",
+        "output_sha256"
+      ],
+      "limitations": [
+        "The output is a change-score comparison, not an ANCOVA or mixed model.",
+        "Causal interpretation in non-randomized studies additionally requires defensible parallel trends, no relevant differential co-interventions, and no relevant composition changes.",
+        "This transformation does not support more than two groups or unpaired/incomplete time records."
+      ]
     }
   ]
 }

@@ -17,17 +17,22 @@ artifacts:
 stages:
   - id: clarify
     owner: coordinator-agent
-    purpose: 确认比较指标、改善方向、研究设计适用性、配对依据、实际意义阈值、预先确定状态、缺失处理、CSV 留存选择和 alpha。
+    purpose: 确认结局类型、数据布局、比较指标、改善方向、研究设计适用性、配对依据、实际意义阈值、预先确定状态、缺失处理、CSV 留存选择和 alpha。
     requires:
-      - before_and_after_columns
-      - study_design
+      - outcome_type
+      - data_layout
       - outcome_name_and_unit
+      - wide_measurement_columns_or_long_group_and_value_columns
+      - study_design
       - meaningful_improvement_threshold
       - improvement_direction
       - whether_threshold_was_predeclared
       - missing_value_handling
       - alpha
       - pairing_key_or_user_confirmed_row_order_for_paired_data
+      - exact_group_labels_reference_and_primary_comparison_for_multi_group_data
+      - controlled_prepost_group_time_columns_if_selected
+      - binary_event_coding_as_0_and_1_when_applicable
       - continuous_outcome_and_experimental_unit
       - independent_units_confirmed
       - no_unmodeled_clustering_confirmed
@@ -35,10 +40,18 @@ stages:
       - explicit_csv_snapshot_retention_choice
     on_missing: ask_user
     output: confirmed_analysis_plan
+  - id: normalize_controlled_prepost
+    owner: normalize_controlled_prepost
+    optional: true
+    when: user selects a two-group controlled pre-post design and supplies unit, group, time, and continuous outcome columns
+    purpose: Build one follow-up-minus-baseline change score per unit and group; preserve source hashes and design metadata for audit.
+    input: user_csv_inside_active_workspace
+    output: normalized_long_csv_and_source_metadata
+    on_error: pause_and_explain
   - id: profile
     owner: profile_data
-    purpose: 检查工作区 CSV 的结构、列、数据类型、缺失计数、配对键和样本数。
-    input: user_csv_inside_active_workspace
+    purpose: 检查工作区 CSV 的宽表或长表结构、列、数据类型、缺失计数、配对依据、组标签和样本数。
+    input: user_csv_inside_active_workspace_or_confirmed_normalized_csv
     output:
       - input-summary.json
       - data-profile.json
@@ -49,14 +62,15 @@ stages:
     on_ambiguous_match: ask_user_or_reprofile
   - id: record_request
     owner: save_analysis_request
-    purpose: 保存用户确认的研究指标、实际意义标准、研究设计适用性、缺失观测政策、CSV 副本留存选择和显著性水平。
+    purpose: 保存用户确认的研究指标、适用性门槛、实际意义标准、缺失政策、CSV 副本留存选择和显著性水平。
     input:
       - confirmed_analysis_plan
       - data-profile.json
     output: analysis-request.json
   - id: stats
     owner: run_stats
-    purpose: 按已记录请求和原始文件哈希运行配对 t 或 Welch 独立样本 t；仅在用户同意归档且原文件不存在时使用校验过的输入副本。
+    purpose: >-
+      根据已记录请求与原始文件哈希确定主分析：连续配对数据用配对 t 检验；两独立组连续数据用 Welch t 检验；3–8 组长表连续数据用 Welch 单因素方差分析，并报告全部两两 Welch 比较、Holm 校正 p 值及 Bonferroni 同时区间；恰好两独立组的 0/1 二分类数据用双侧 Fisher 精确检验和 Newcombe–Wilson 风险差区间。若选用两组对照前后测，先计算单位级后测−前测变化，再对变化值做两独立组 Welch t 检验。连续结局另提供与设计匹配的秩检验敏感性结果。仅在用户同意归档且原文件不存在时使用校验过的输入副本。
     input:
       - input-summary.json
       - data-profile.json
@@ -65,7 +79,7 @@ stages:
     on_error: pause_and_explain
   - id: adjudicate
     owner: coordinator-agent
-    purpose: 对照置信区间、记录阈值、p 值、效应量和研究限制形成保守结论。
+    purpose: 对照主分析估计值、相应置信区间、记录阈值、p 值、效应量和研究限制形成保守结论；多组仅用预先指定主比较的 Bonferroni 区间裁决；转换后的对照前后测结果不自动证明因果，需说明平行趋势等设计假设。
     input:
       - analysis-request.json
       - data-profile.json
@@ -82,4 +96,5 @@ stages:
       - If uncertainty still permits a meaningful gain and little/no gain, choose not_enough_evidence.
       - Do not use post-hoc power as proof that a null result is conclusive.
       - If the threshold was not predeclared, explain the post-hoc selection risk.
+      - For multi-group analysis, use only the pre-specified primary contrast and its familywise Bonferroni interval for threshold adjudication.
       - Save a confident verdict only when its confidence interval meets the recorded threshold rule and the result is not degenerate.

@@ -1,44 +1,44 @@
 {
-    "name":  "research-evidence-agent",
-    "version":  "0.9.9",
-    "description":  "An evidence-first Agnes Harness plugin for continuous outcomes and two-group independent binary outcomes, with safe CSV staging and design gates.",
-    "private":  true,
-    "license":  "MIT",
-    "type":  "module",
-    "exports":  "./plugin/index.mjs",
-    "files":  [
-                  "plugin/**",
-                  "scripts/run_stats.py",
-                  "scripts/run_stats_portable.py",
-                  "scripts/statistics_support.py",
-                  "scripts/dashboard-server.mjs",
-                  "dashboard/**",
-                  "schemas/**",
-                  "skills/**",
-                  "workflow/**",
-                  "docs/**",
-                  "examples/**",
-                  "evals/**",
-                  "requirements.txt",
-                  "README.md"
-              ],
-    "agnes":  {
-                  "plugins":  [
-                                  {
-                                      "export":  "researchEvidenceAgent",
-                                      "id":  "ext:research-evidence-agent/evidence-adjudication",
-                                      "runtime":  "in-process",
-                                      "inject":  [
-                                                     "extension",
-                                                     "skills"
-                                                 ]
-                                  }
-                              ],
-                  "clientDescriptors":  [
-                                            {
-                                                "rowId":  "ext:research-evidence-agent/evidence-adjudication",
-                                                "path":  "./plugin/agnes.client.json"
-                                            }
-                                        ]
-              }
+  "name": "research-evidence-agent",
+  "version": "0.9.10",
+  "description": "An evidence-first Agnes Harness plugin for paired and independent continuous outcomes, multi-group continuous comparisons, and two-group independent binary outcomes.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": "./plugin/index.mjs",
+  "files": [
+    "plugin/**",
+    "scripts/run_stats.py",
+    "scripts/run_stats_portable.py",
+    "scripts/statistics_support.py",
+    "scripts/dashboard-server.mjs",
+    "dashboard/**",
+    "schemas/**",
+    "skills/**",
+    "workflow/**",
+    "docs/**",
+    "examples/**",
+    "evals/**",
+    "requirements.txt",
+    "README.md"
+  ],
+  "agnes": {
+    "plugins": [
+      {
+        "export": "researchEvidenceAgent",
+        "id": "ext:research-evidence-agent/evidence-adjudication",
+        "runtime": "in-process",
+        "inject": [
+          "extension",
+          "skills"
+        ]
+      }
+    ],
+    "clientDescriptors": [
+      {
+        "rowId": "ext:research-evidence-agent/evidence-adjudication",
+        "path": "./plugin/agnes.client.json"
+      }
+    ]
+  }
 }
