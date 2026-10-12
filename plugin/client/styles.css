@@ -265,6 +265,10 @@
 .rea-browse-button:hover { color: #0b655f; }
 .rea-upload-limit { margin-left: auto; color: var(--color-text-secondary, #6b7884); font-size: 0.61rem; white-space: nowrap; }
 .rea-upload-error { margin: 0; color: #b42318; font-size: 0.7rem; }
+.rea-upload-progress { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .65rem; margin: .35rem 0; color: var(--color-text-secondary, #596876); font-size: .68rem; }
+.rea-upload-progress progress { width: min(12rem, 48vw); height: .38rem; accent-color: #168b83; }
+.rea-upload-cancel, .rea-upload-confirm { border: 1px solid rgba(22, 139, 131, .28); border-radius: .4rem; padding: .2rem .48rem; background: color-mix(in srgb, var(--color-background, #fff) 90%, #b8eee3); color: #147e79; font-size: .64rem; font-weight: 700; cursor: pointer; }
+.rea-upload-cancel:hover, .rea-upload-confirm:hover { background: color-mix(in srgb, var(--color-background, #fff) 76%, #8be5d3); }
 .rea-attachment-chip { border-style: solid; border-color: rgba(29, 145, 132, .3); background: color-mix(in srgb, var(--color-background, #fff) 82%, #b5f2df); color: var(--color-text, #15313a); }
 .rea-file-glyph { min-width: 1.75rem; height: 1.38rem; border: 1px solid rgba(22, 139, 131, .25); border-radius: 0.35rem; background: rgba(22, 139, 131, .1); color: #147e79; font-size: 0.56rem; font-weight: 850; letter-spacing: .04em; }
 .rea-attachment-name { min-width: 0; flex: 1; overflow: hidden; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }

@@ -2,6 +2,7 @@ import { createElement as h, useEffect, useRef, useState } from 'react';
 
 const UPLOAD_SERVICE = 'evidence.uploadcsv';
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+let stagedCsvFile = null;
 
 function AdjudicationPanel({ services, label, sessionId }) {
   const noSessionMessage = '当前没有活动对话。工作台由启动程序在独立网页中打开；如果已关闭，请重新运行 start.bat。';
@@ -54,15 +55,43 @@ function AdjudicationPanel({ services, label, sessionId }) {
     h('p', { className: 'rea-launcher-status', role: 'status' }, dashboard.message),
   );
 }
-function fileToBase64(file) {
-  return file.arrayBuffer().then((buffer) => {
-    const bytes = new Uint8Array(buffer);
-    let binary = '';
-    const stride = 0x8000;
-    for (let offset = 0; offset < bytes.length; offset += stride) {
-      binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + stride, bytes.length)));
-    }
-    return btoa(binary);
+function fileToBase64(file, onProgress, readerRef) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    readerRef.current = reader;
+    const clearReader = () => {
+      if (readerRef.current === reader) readerRef.current = null;
+    };
+    reader.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress(Math.min(95, Math.round((event.loaded / event.total) * 95)));
+    };
+    reader.onerror = () => {
+      clearReader();
+      reject(reader.error ?? new Error('The browser could not read this file.'));
+    };
+    reader.onabort = () => {
+      clearReader();
+      const error = new Error('File reading was cancelled.');
+      error.name = 'AbortError';
+      reject(error);
+    };
+    reader.onload = () => {
+      try {
+        if (!(reader.result instanceof ArrayBuffer)) throw new Error('The browser returned an invalid file buffer.');
+        const bytes = new Uint8Array(reader.result);
+        let binary = '';
+        const stride = 0x8000;
+        for (let offset = 0; offset < bytes.length; offset += stride) {
+          binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + stride, bytes.length)));
+        }
+        clearReader();
+        resolve(btoa(binary));
+      } catch (error) {
+        clearReader();
+        reject(error);
+      }
+    };
+    reader.readAsArrayBuffer(file);
   });
 }
 
@@ -101,11 +130,12 @@ function removePromptInstruction(insertion) {
 
 function CsvUploadAttachment({ commands, sessionId }) {
   const [attachment, setAttachment] = useState(null);
-  const [pendingFile, setPendingFile] = useState(null);
+  const [pendingFile, setPendingFileState] = useState(() => stagedCsvFile);
   const [sourceEncoding, setSourceEncoding] = useState('utf-8');
   const [selectedBefore, setSelectedBefore] = useState('');
   const [selectedAfter, setSelectedAfter] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
   const inputRef = useRef(null);
@@ -114,12 +144,21 @@ function CsvUploadAttachment({ commands, sessionId }) {
   sessionIdRef.current = sessionId;
   const previousSessionIdRef = useRef(sessionId);
   const uploadInFlightRef = useRef(false);
+  const activeReaderRef = useRef(null);
   const lifecycleRef = useRef(true);
   const suppressPromptLifecycleRef = useRef(false);
 
+  function setPendingFile(file) {
+    stagedCsvFile = file;
+    setPendingFileState(file);
+  }
+
   useEffect(() => {
     lifecycleRef.current = true;
-    return () => { lifecycleRef.current = false; };
+    return () => {
+      lifecycleRef.current = false;
+      if (activeReaderRef.current?.readyState === FileReader.LOADING) activeReaderRef.current.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -129,13 +168,20 @@ function CsvUploadAttachment({ commands, sessionId }) {
     }
     if (previousSessionIdRef.current === sessionId) return;
     previousSessionIdRef.current = sessionId;
+    const readingFile = activeReaderRef.current?.readyState === FileReader.LOADING;
+    if (readingFile) activeReaderRef.current.abort();
     setAttachment(null);
-    setUploading(false);
-    setError('');
-    if (sessionId && pendingFile) {
-      setPendingFile(null);
-      uploaderRef.current?.(pendingFile);
+    if (!uploadInFlightRef.current || readingFile) {
+      setUploading(false);
+      setUploadProgress(null);
     }
+    setError(pendingFile
+      ? (sessionId
+        ? 'CSV 已暂存。为避免发到错误的对话，请确认当前会话后点击“上传到当前会话”。'
+        : 'CSV 已暂存。先发送一条消息建立会话；建立后请确认目标会话，再点击上传。')
+      : (uploadInFlightRef.current && !readingFile
+        ? '上传已提交给本机保存流程。切换会话后不会自动把文件路径附加到新对话。'
+        : ''));
   }, [sessionId]);
 
   useEffect(() => {
@@ -182,6 +228,10 @@ function CsvUploadAttachment({ commands, sessionId }) {
       setError('当前消息已有文件，请先移除它再换另一个 CSV。');
       return;
     }
+    if (pendingFile) {
+      setError('已有 CSV 暂存。请先确认上传到当前会话，或取消暂存后再换文件。');
+      return;
+    }
     if (!/\.csv$/iu.test(file.name)) {
       setError('这里只接收 CSV 文件。');
       return;
@@ -196,7 +246,7 @@ function CsvUploadAttachment({ commands, sessionId }) {
     }
     if (!sessionIdRef.current) {
       setPendingFile(file);
-      setError('CSV 已暂存。请先发送一条消息创建会话；会话建立后会自动上传，再发送分析请求。');
+      setError('CSV 已暂存。请先建立或切换到目标会话，再确认后点击“上传到当前会话”。');
       return;
     }
     if (!commands?.execute) {
@@ -207,11 +257,21 @@ function CsvUploadAttachment({ commands, sessionId }) {
     const sourceSessionId = sessionIdRef.current;
     uploadInFlightRef.current = true;
     setUploading(true);
+    setUploadProgress({ phase: 'reading', percent: 0 });
     try {
-      const contentBase64 = await fileToBase64(file);
+      const contentBase64 = await fileToBase64(file, (percent) => {
+        if (lifecycleRef.current && sessionIdRef.current === sourceSessionId) {
+          setUploadProgress({ phase: 'reading', percent });
+        }
+      }, activeReaderRef);
       if (!lifecycleRef.current || sessionIdRef.current !== sourceSessionId) return;
+      setUploadProgress({ phase: 'saving', percent: 100 });
       const result = await commands.execute('evidence-upload-csv', { file_name: file.name, content_base64: contentBase64, source_encoding: sourceEncoding });
-      if (!lifecycleRef.current || sessionIdRef.current !== sourceSessionId) return;
+      if (!lifecycleRef.current) return;
+      if (sessionIdRef.current !== sourceSessionId) {
+        setError(`CSV 已保存到工作区（${result.relative_path}），但会话已切换。为避免误发，路径没有附加到当前对话；请切回原会话或手动引用该路径。`);
+        return;
+      }
       const promptInstruction = appendFilePathToPrompt(result.relative_path, sourceSessionId);
       if (promptInstruction) lastUploadPromptInstruction = promptInstruction;
       setAttachment({ ...result, promptInstruction });
@@ -219,16 +279,45 @@ function CsvUploadAttachment({ commands, sessionId }) {
       setSelectedAfter('');
       setError('');
     } catch (uploadError) {
-      if (!lifecycleRef.current || sessionIdRef.current !== sourceSessionId) return;
+      if (!lifecycleRef.current) return;
+      if (uploadError?.name === 'AbortError') {
+        setError(sessionIdRef.current === sourceSessionId
+          ? '已取消读取；文件尚未上传到工作区。'
+          : '会话已切换，读取已停止；文件尚未上传到工作区。');
+        return;
+      }
       const message = uploadError && typeof uploadError.message === 'string' ? uploadError.message.slice(0, 240) : '';
-      setError(message ? '上传失败：' + message : '上传失败，请重试或将 CSV 放入当前工作区。');
+      setError(sessionIdRef.current === sourceSessionId
+        ? (message ? '上传失败：' + message : '上传失败，请重试或将 CSV 放入当前工作区。')
+        : '会话已切换，CSV 上传没有完成。请确认当前对话后重新选择文件。');
     } finally {
       uploadInFlightRef.current = false;
-      if (lifecycleRef.current && sessionIdRef.current === sourceSessionId) {
+      if (lifecycleRef.current) {
         setUploading(false);
+        setUploadProgress(null);
         if (inputRef.current) inputRef.current.value = '';
       }
     }
+  }
+
+  function cancelFileRead() {
+    const reader = activeReaderRef.current;
+    if (reader?.readyState === FileReader.LOADING) {
+      setError('正在取消读取…');
+      reader.abort();
+    }
+  }
+
+  function uploadStagedFile() {
+    if (!pendingFile || !sessionIdRef.current) return;
+    if (!commands?.execute) {
+      setError('上传服务暂不可用；暂存的 CSV 仍保留，请确认科研证据插件已启动后重试。');
+      return;
+    }
+    const file = pendingFile;
+    setPendingFile(null);
+    setError('');
+    uploaderRef.current?.(file);
   }
 
   uploaderRef.current = uploadFile;
@@ -286,7 +375,8 @@ function CsvUploadAttachment({ commands, sessionId }) {
     pendingFile && !attachment ? h('div', { className: 'rea-attachment-chip', role: 'status' },
       h('span', { className: 'rea-file-glyph', 'aria-hidden': true }, 'CSV'),
       h('span', { className: 'rea-attachment-name' }, pendingFile.name),
-      h('span', { className: 'rea-uploaded-label' }, '待建立会话'),
+      h('span', { className: 'rea-uploaded-label' }, sessionId ? '待确认会话' : '待建立会话'),
+      sessionId ? h('button', { type: 'button', className: 'rea-upload-confirm', onClick: uploadStagedFile }, '上传到当前会话') : null,
       h('button', { type: 'button', className: 'rea-remove-attachment', onClick: () => { setPendingFile(null); setError(''); }, 'aria-label': '取消暂存文件' }, '×'),
     ) : attachment ? h('div', { className: 'rea-attachment-chip', role: 'status' },
       h('span', { className: 'rea-file-glyph', 'aria-hidden': true }, 'CSV'),
@@ -308,7 +398,7 @@ function CsvUploadAttachment({ commands, sessionId }) {
       }, '×'),
     ) : h('div', { className: 'rea-drop-prompt' },
       h('span', { className: 'rea-upload-icon', 'aria-hidden': true }, '＋'),
-      h('span', null, dragging ? '松开鼠标，上传 CSV' : uploading ? '正在安全放入当前工作区…' : '拖入 CSV 到对话框，或'),
+      h('span', null, dragging ? '松开鼠标，上传 CSV' : uploading ? (uploadProgress?.phase === 'reading' ? '正在读取 CSV…' : '正在等待本机保存确认…') : '拖入 CSV 到对话框，或'),
       !uploading ? h('button', {
         type: 'button',
         className: 'rea-browse-button',
@@ -316,6 +406,13 @@ function CsvUploadAttachment({ commands, sessionId }) {
       }, '选择文件') : null,
       h('span', { className: 'rea-upload-limit' }, '最大 4 MB'),
     ),
+    uploading ? h('div', { className: 'rea-upload-progress', role: 'status', 'aria-live': 'polite' },
+      uploadProgress?.phase === 'reading'
+        ? h('span', null, `读取进度 ${uploadProgress.percent ?? 0}%`)
+        : h('span', null, '文件已读取。请在 AGH 确认框中允许或拒绝保存。'),
+      uploadProgress?.phase === 'reading' ? h('progress', { max: 100, value: uploadProgress.percent ?? 0, 'aria-label': 'CSV 文件读取进度' }) : null,
+      uploadProgress?.phase === 'reading' ? h('button', { type: 'button', className: 'rea-upload-cancel', onClick: cancelFileRead }, '取消读取') : null,
+    ) : null,
     !attachment ? h('label', { className: 'rea-encoding-choice' }, '源文件编码 ',
       h('select', { value: sourceEncoding, onChange: (event) => setSourceEncoding(event.currentTarget.value) },
         h('option', { value: 'utf-8' }, 'UTF-8'),
