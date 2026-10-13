@@ -245,6 +245,25 @@ h1 { margin-bottom: 8px; font-size: clamp(26px, 3vw, 36px); font-weight: 650; le
   .run-heading { align-items: flex-start; flex-direction: column; }
   .welcome-card { min-height: 330px; padding: 25px; }
 }
+@media (max-width: 900px) {
+  .summary-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .metric-value, .metric-detail {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    white-space: normal;
+  }
+  .metric-value { line-height: 1.4; }
+  .metric-detail { line-height: 1.5; }
+}
+@media (max-width: 420px) {
+  .summary-grid { grid-template-columns: 1fr; }
+  .metric-card { min-height: 0; }
+  .run-title-line { flex-wrap: wrap; }
+  .section-heading { flex-wrap: wrap; }
+  .page-footer { flex-direction: column; }
+  .topbar { gap: 8px; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
 
 @media (prefers-contrast: more) {
