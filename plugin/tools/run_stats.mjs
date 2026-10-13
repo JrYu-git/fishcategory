@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { lstat, readFile } from 'node:fs/promises';
+
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import {
+  readBytesArtifact,
   readJsonArtifact,
   resolveRunDirectory,
   readWorkspaceCsv,
@@ -85,9 +86,13 @@ function parseToolJson(text) {
 
 async function readArchivedInput(run, inputSummary) {
   const metadata = await readJsonArtifact(run.runDirectory, 'input-snapshot.json');
-  const snapshotPath = resolve(run.runDirectory, 'input-snapshot.csv');
-  if (!(await lstat(snapshotPath)).isFile()) throw new Error('The archived CSV snapshot is not a regular file. Do not use this copy; profile the source CSV again.');
-  const bytes = await readFile(snapshotPath);
+  let bytes;
+  try {
+    bytes = await readBytesArtifact(run.runDirectory, 'input-snapshot.csv');
+  } catch (error) {
+    if (error?.code === 'ENOENT') throw new Error('The archived CSV snapshot is unavailable. Do not use this copy; profile the source CSV again.');
+    throw error;
+  }
   if (
     metadata.run_id !== inputSummary.run_id ||
     metadata.file_sha256 !== inputSummary.file_sha256 ||

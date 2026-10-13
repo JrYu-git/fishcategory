@@ -118,12 +118,45 @@ const implementedTransformations = [...transform.matchAll(/method_id\s*:\s*["'](
 checkSet("Transformation methods match the rule register",
   ruleMethods("transformation"), implementedTransformations);
 
+const workspaceIo = await readText("plugin/lib/workspace.mjs");
+const artifactReaders = await Promise.all([
+  readText("plugin/tools/run_stats.mjs"),
+  readText("plugin/tools/save_analysis_request.mjs"),
+  readText("plugin/tools/save_verdict.mjs"),
+  readText("plugin/lib/exclusions.mjs"),
+]);
+const uploadWriters = await Promise.all([
+  readText("plugin/lib/workspace.mjs"),
+  readText("plugin/tools/normalize_independent_csv.mjs"),
+  readText("plugin/tools/normalize_controlled_prepost.mjs"),
+]);
+check(
+  workspaceIo.includes("export async function readBytesArtifact") &&
+    workspaceIo.includes("handle.readFile()") &&
+    workspaceIo.includes("sameArtifactFileVersion(openedInfo, finalInfo)"),
+  "Run artifacts are read through a verified open handle",
+);
+check(
+  workspaceIo.includes("open(temporaryPath, 'wx', 0o600)") &&
+    workspaceIo.includes("link(temporary.path, temporary.destination)") &&
+    workspaceIo.includes("verifyDirectoryChain(snapshot.chain)"),
+  "Artifact writes use exclusive temporary files and directory rechecks",
+);
+check(
+  uploadWriters.every((source) => source.includes("writeWorkspaceUploadArtifacts")),
+  "Uploads and both normalizers share the guarded workspace writer",
+);
+check(
+  artifactReaders.every((source) => !source.includes("readFile(")),
+  "Core run-artifact readers do not bypass the verified reader",
+);
+
 if (failures.length) {
   console.error("契约一致性检查失败（" + failures.length + " 项）：");
   for (const failure of failures) console.error(" - " + failure);
   process.exitCode = 1;
 } else {
   console.log("契约一致性检查通过：" + passed + " 项静态检查。");
-  console.log("检查范围：统计方法登记、结果 schema、runner、结果校验器、缺失数据边界和转换规则。");
+  console.log("检查范围：统计方法登记、结果 schema、runner、结果校验器、缺失数据边界、转换规则和产物文件访问约束。");
   console.log("此检查不能判断统计方法是否适合某项研究，也不能核验自然语言说明的科学正确性。");
 }

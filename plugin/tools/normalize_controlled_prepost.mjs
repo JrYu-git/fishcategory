@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, realpath, writeFile } from 'node:fs/promises';
+
 import path from 'node:path';
 import { classifyCell, parseCsv } from '../lib/csv.mjs';
-import { MAX_CSV_BYTES, MAX_CSV_ROWS, pathIsWithin, readWorkspaceCsv, sha256 } from '../lib/workspace.mjs';
+import { MAX_CSV_BYTES, MAX_CSV_ROWS, readWorkspaceCsv, sha256, writeWorkspaceUploadArtifacts } from '../lib/workspace.mjs';
 
 const csvCell = (value) => {
   const text = String(value ?? '');
@@ -65,13 +65,9 @@ export async function normalizeControlledPrepost(args, { workspaceRoot } = {}) {
   }
   const output = Buffer.from(outputRows.map((row) => row.map(csvCell).join(',')).join('\n') + '\n', 'utf8');
   if (outputRows.length - 1 > MAX_CSV_ROWS || output.length > MAX_CSV_BYTES) throw new Error('Normalized change-score CSV exceeds a supported size limit.');
-  const directory = path.join(file.root, 'uploads');
-  await mkdir(directory, { recursive: true });
-  const canonical = await realpath(directory);
-  if (!pathIsWithin(file.root, canonical)) throw new Error('The import directory resolves outside the active workspace.');
   const id = randomUUID();
-  const outputPath = path.join(canonical, `did-changes-${id}.csv`);
-  const metadataPath = path.join(canonical, `did-changes-${id}.source.json`);
+  const outputName = 'did-changes-' + id + '.csv';
+  const metadataName = 'did-changes-' + id + '.source.json';
   const digest = sha256(bytes);
   const metadata = {
     schema_version: 1,
@@ -98,8 +94,10 @@ export async function normalizeControlledPrepost(args, { workspaceRoot } = {}) {
       causal_limit: 'In non-randomized studies, causal interpretation additionally requires a defensible parallel-trends assumption and no relevant differential co-interventions or composition changes.',
     },
   };
-  await writeFile(outputPath, output, { flag: 'wx', mode: 0o600 });
-  await writeFile(metadataPath, JSON.stringify(metadata, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  const [outputPath, metadataPath] = await writeWorkspaceUploadArtifacts(file.root, [
+    { fileName: outputName, bytes: output },
+    { fileName: metadataName, bytes: Buffer.from(JSON.stringify(metadata, null, 2) + '\n', 'utf8') },
+  ]);
   return {
     file_path: path.relative(file.root, outputPath).split(path.sep).join('/'),
     data_layout: 'long',

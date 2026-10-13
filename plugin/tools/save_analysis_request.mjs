@@ -1,7 +1,8 @@
-import { lstat, readFile } from 'node:fs/promises';
-import path from 'node:path';
+
+
 import {
   RUN_ID_PATTERN,
+  readBytesArtifact,
   readJsonArtifact,
   resolveRunDirectory,
   readWorkspaceCsv,
@@ -50,9 +51,7 @@ async function ensureInputSnapshot(run, request, workspaceRoot) {
   let metadata = await readOptionalArtifact(run.runDirectory, 'input-snapshot.json');
   let bytes = await (async () => {
     try {
-      const snapshotPath = path.join(run.runDirectory, 'input-snapshot.csv');
-      if (!(await lstat(snapshotPath)).isFile()) throw new Error('The existing input snapshot is not a regular file.');
-      return await readFile(snapshotPath);
+      return await readBytesArtifact(run.runDirectory, 'input-snapshot.csv');
     } catch (error) {
       if (error?.code === 'ENOENT') return null;
       throw error;
@@ -76,7 +75,7 @@ async function ensureInputSnapshot(run, request, workspaceRoot) {
       bytes = source.bytes;
     } catch (error) {
       if (error?.code !== 'EEXIST') throw error;
-      bytes = await readFile(path.join(run.runDirectory, 'input-snapshot.csv'));
+      bytes = await readBytesArtifact(run.runDirectory, 'input-snapshot.csv');
       if (sha256(bytes) !== request.file_sha256) throw new Error('A concurrent input snapshot did not match this run and will not be used.');
     }
   }

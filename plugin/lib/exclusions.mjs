@@ -1,7 +1,7 @@
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
+
+
 import { parseCsv, isMissingValue } from './csv.mjs';
-import { readJsonArtifact, sha256, writeJsonArtifact } from './workspace.mjs';
+import { readJsonArtifact, readJsonArtifactWithBytes, sha256, writeJsonArtifact } from './workspace.mjs';
 
 const LOG_FILE = 'exclusion-log.json';
 
@@ -76,11 +76,7 @@ export async function readVerifiedExclusionLog(runDirectory, analysis) {
   if (analysis.exclusion_log_file !== LOG_FILE || !/^[0-9a-f]{64}$/u.test(analysis.exclusion_log_sha256 ?? '')) {
     throw new Error('The saved analysis has invalid exclusion-log metadata.');
   }
-  const fullPath = path.join(runDirectory, LOG_FILE);
-  const [bytes, log] = await Promise.all([
-    readFile(fullPath),
-    readJsonArtifact(runDirectory, LOG_FILE),
-  ]);
+  const { bytes, value: log } = await readJsonArtifactWithBytes(runDirectory, LOG_FILE);
   if (sha256(bytes) !== analysis.exclusion_log_sha256) throw new Error('The exclusion log changed after analysis.');
   if (
     log.schema_version !== 1 ||

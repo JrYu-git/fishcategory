@@ -1,6 +1,6 @@
-import { readFile } from 'node:fs/promises';
+
 import {
-  readJsonArtifact,
+  readJsonArtifactWithBytes,
   resolveRunDirectory,
   sha256,
   writeJsonArtifact,
@@ -67,7 +67,8 @@ export async function saveVerdict(args, { workspaceRoot } = {}) {
   const request = await readJsonArtifact(run.runDirectory, 'analysis-request.json');
   const profile = await readJsonArtifact(run.runDirectory, 'data-profile.json');
   const inputSummary = await readJsonArtifact(run.runDirectory, 'input-summary.json');
-  const analysis = await readJsonArtifact(run.runDirectory, 'analysis.json');
+  const analysisArtifact = await readJsonArtifactWithBytes(run.runDirectory, 'analysis.json');
+  const analysis = analysisArtifact.value;
   if (request.run_id !== args.run_id || inputSummary.run_id !== args.run_id || analysis.run_id !== args.run_id) {
     throw new Error('Run artifacts do not share the requested run_id.');
   }
@@ -83,7 +84,6 @@ export async function saveVerdict(args, { workspaceRoot } = {}) {
   await readVerifiedExclusionLog(run.runDirectory, analysis);
   checkMechanicalRule(args.category, analysis, request);
 
-  const analysisBytes = await readFile(`${run.runDirectory}/analysis.json`);
   const [lower, upper] = analysis.mean_difference_ci;
   const estimate = analysis.mean_difference_after_minus_before;
   const effectDirection = estimate > 0 ? 'increase' : estimate < 0 ? 'decrease' : 'no_change';
@@ -102,7 +102,7 @@ export async function saveVerdict(args, { workspaceRoot } = {}) {
     limitations: args.limitations.map((item) => item.trim()),
     next_step: args.next_step.trim(),
     adjudication_rule: 'confidence_interval_vs_recorded_threshold_v1',
-    analysis_sha256: sha256(analysisBytes),
+    analysis_sha256: sha256(analysisArtifact.bytes),
     saved_at: new Date().toISOString(),
   };
 

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, realpath, writeFile } from 'node:fs/promises';
+
 import path from 'node:path';
 import { classifyCell, parseCsv } from '../lib/csv.mjs';
-import { MAX_CSV_BYTES, MAX_CSV_ROWS, pathIsWithin, readWorkspaceCsv, sha256 } from '../lib/workspace.mjs';
+import { MAX_CSV_BYTES, MAX_CSV_ROWS, readWorkspaceCsv, sha256, writeWorkspaceUploadArtifacts } from '../lib/workspace.mjs';
 
 function csvCell(value) {
   const text = String(value ?? '');
@@ -58,13 +58,9 @@ export async function normalizeIndependentCsv(args, { workspaceRoot } = {}) {
   const normalized = Buffer.from(outputRows.map((row) => row.map(csvCell).join(',')).join('\n') + '\n', 'utf8');
   if (normalized.length > MAX_CSV_BYTES) throw new Error('Normalized CSV exceeds the supported 25 MB limit.');
 
-  const directory = path.join(first.file.root, 'uploads');
-  await mkdir(directory, { recursive: true });
-  const canonical = await realpath(directory);
-  if (!pathIsWithin(first.file.root, canonical)) throw new Error('The import directory resolves outside the active workspace.');
   const id = randomUUID();
-  const csvPath = path.join(canonical, `normalized-${id}.csv`);
-  const metadataPath = path.join(canonical, `normalized-${id}.source.json`);
+  const csvName = 'normalized-' + id + '.csv';
+  const metadataName = 'normalized-' + id + '.source.json';
   const sources = [
     { path: first.file.relativePath, sha256: sha256(first.bytes), column: args.before_column, group: args.before_group, structural_tail_rows: before.structuralTailCount },
     { path: second.file.relativePath, sha256: sha256(second.bytes), column: args.after_column, group: args.after_group, structural_tail_rows: after.structuralTailCount },
@@ -78,8 +74,10 @@ export async function normalizeIndependentCsv(args, { workspaceRoot } = {}) {
     before_rows: before.cells.length,
     after_rows: after.cells.length,
   };
-  await writeFile(csvPath, normalized, { flag: 'wx', mode: 0o600 });
-  await writeFile(metadataPath, JSON.stringify(metadata, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  const [csvPath, metadataPath] = await writeWorkspaceUploadArtifacts(first.file.root, [
+    { fileName: csvName, bytes: normalized },
+    { fileName: metadataName, bytes: Buffer.from(JSON.stringify(metadata, null, 2) + '\n', 'utf8') },
+  ]);
   return {
     file_path: path.relative(first.file.root, csvPath).split(path.sep).join('/'),
     data_layout: 'long',

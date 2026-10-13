@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { link, mkdir, open, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { parseCsv } from './csv.mjs';
 
@@ -114,16 +114,10 @@ export async function uploadWorkspaceCsv({ file_name: fileName, content_base64: 
   const safeName = safeStem + '.csv';
 
   const root = await resolveWorkspaceRoot(workspaceRoot);
-  const uploadDirectory = path.join(root, 'uploads');
-  await mkdir(uploadDirectory, { recursive: true });
-  const canonicalUploadDirectory = await realpath(uploadDirectory);
-  if (!pathIsWithin(root, canonicalUploadDirectory)) throw new Error('The upload directory resolves outside the active workspace.');
-
   const storedName = randomUUID() + '-' + safeName;
-  const destination = path.join(canonicalUploadDirectory, storedName);
-  await writeFile(destination, storedBytes, { flag: 'wx', mode: 0o600 });
-  const canonicalFile = await realpath(destination);
-  if (!pathIsWithin(root, canonicalFile)) throw new Error('The uploaded CSV resolves outside the active workspace.');
+  const [canonicalFile] = await writeWorkspaceUploadArtifacts(root, [
+    { fileName: storedName, bytes: storedBytes },
+  ]);
 
   return {
     file_name: safeName,
@@ -266,8 +260,10 @@ export async function createRunDirectory(workspaceRoot) {
   const workDirectory = path.join(root, 'work');
   await mkdir(workDirectory, { recursive: true });
   const canonicalWork = await realpath(workDirectory);
-  if (!pathIsWithin(root, canonicalWork)) {
-    throw new Error('The work directory resolves outside the active workspace.');
+  const workInfo = await lstat(workDirectory);
+  if (canonicalWork !== workDirectory || !workInfo.isDirectory() || workInfo.isSymbolicLink() ||
+      !pathIsWithin(root, canonicalWork)) {
+    throw new Error('The work directory must be a regular directory inside the active workspace.');
   }
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -289,83 +285,237 @@ export async function resolveRunDirectory(runId, workspaceRoot) {
   }
 
   const root = await resolveWorkspaceRoot(workspaceRoot);
-  const unresolved = path.join(root, 'work', `run-${runId}`);
+  const workDirectory = path.join(root, 'work');
+  const canonicalWork = await realpath(workDirectory);
+  const workInfo = await lstat(workDirectory);
+  if (canonicalWork !== workDirectory || !workInfo.isDirectory() || workInfo.isSymbolicLink()) {
+    throw new Error('The work directory must be a regular directory inside the active workspace.');
+  }
+  const unresolved = path.join(workDirectory, 'run-' + runId);
   const canonical = await realpath(unresolved);
-  if (!pathIsWithin(root, canonical)) throw new Error('The run directory resolves outside the active workspace.');
-  const info = await stat(canonical);
-  if (!info.isDirectory()) throw new Error('The run directory is invalid.');
-  return { root, runDirectory: canonical, relativeDirectory: `work/run-${runId}` };
+  const info = await lstat(unresolved);
+  if (canonical !== unresolved || !pathIsWithin(root, canonical) || !info.isDirectory() || info.isSymbolicLink()) {
+    throw new Error('The run directory is not a regular directory inside the active workspace.');
+  }
+  return { root, runDirectory: canonical, relativeDirectory: 'work/run-' + runId };
+}
+
+function validateArtifactFileName(fileName) {
+  if (typeof fileName !== 'string' || fileName === '' || path.basename(fileName) !== fileName || fileName === '.' || fileName === '..') {
+    throw new TypeError('Artifact file name must be a single safe path component.');
+  }
+  return fileName;
+}
+
+function sameFileIdentity(left, right) {
+  if (left.dev !== right.dev) return false;
+  return left.ino === 0n || right.ino === 0n || left.ino === right.ino;
+}
+
+function sameArtifactFileVersion(left, right) {
+  return sameFileIdentity(left, right) &&
+    left.size === right.size &&
+    left.mtimeNs === right.mtimeNs &&
+    left.ctimeNs === right.ctimeNs;
+}
+
+async function captureDirectoryChain(paths) {
+  const chain = [];
+  for (const directory of paths) {
+    const absolute = path.resolve(directory);
+    const canonical = await realpath(absolute);
+    const info = await lstat(absolute);
+    if (canonical !== absolute || !info.isDirectory() || info.isSymbolicLink()) {
+      throw new Error('An artifact directory changed or resolves through a link. Retry the operation.');
+    }
+    chain.push({ path: absolute, identity: await stat(absolute, { bigint: true }) });
+  }
+  return chain;
+}
+
+async function verifyDirectoryChain(chain) {
+  for (const expected of chain) {
+    let canonical;
+    let info;
+    try {
+      canonical = await realpath(expected.path);
+      info = await stat(expected.path, { bigint: true });
+    } catch {
+      throw new Error('An artifact directory changed during file access. Retry the operation.');
+    }
+    if (canonical !== expected.path || !info.isDirectory() || !sameFileIdentity(expected.identity, info)) {
+      throw new Error('An artifact directory changed during file access. Retry the operation.');
+    }
+  }
+}
+
+async function captureRunDirectory(runDirectory) {
+  if (typeof runDirectory !== 'string' || !path.isAbsolute(runDirectory)) {
+    throw new TypeError('Run artifact directory must be an absolute path.');
+  }
+  const absolute = path.resolve(runDirectory);
+  const runId = path.basename(absolute).replace(/^run-/u, '');
+  if (!RUN_ID_PATTERN.test(runId) || path.basename(path.dirname(absolute)) !== 'work') {
+    throw new Error('Run artifact directory has an invalid workspace location.');
+  }
+  const work = path.dirname(absolute);
+  const root = path.dirname(work);
+  const chain = await captureDirectoryChain([root, work, absolute]);
+  if (!pathIsWithin(root, absolute)) throw new Error('Run artifacts resolve outside the workspace.');
+  return { root, directory: absolute, chain };
+}
+
+async function captureUploadDirectory(workspaceRoot) {
+  const root = await resolveWorkspaceRoot(workspaceRoot);
+  const directory = path.join(root, 'uploads');
+  await mkdir(directory, { recursive: true });
+  const chain = await captureDirectoryChain([root, directory]);
+  if (!pathIsWithin(root, directory)) throw new Error('The import directory resolves outside the active workspace.');
+  return { root, directory, chain };
+}
+
+export async function writeWorkspaceUploadArtifacts(workspaceRoot, artifacts) {
+  const snapshot = await captureUploadDirectory(workspaceRoot);
+  return writeExclusiveArtifacts(snapshot, artifacts);
+}
+
+async function writeExclusiveArtifacts(snapshot, artifacts) {
+  if (!Array.isArray(artifacts) || artifacts.length === 0) throw new TypeError('At least one artifact is required.');
+  const names = new Set();
+  const items = artifacts.map((artifact) => {
+    const fileName = validateArtifactFileName(artifact?.fileName);
+    if (names.has(fileName)) throw new TypeError('Artifact file names must be unique.');
+    names.add(fileName);
+    if (!Buffer.isBuffer(artifact.bytes)) throw new TypeError('Artifact content must be a Buffer.');
+    return { fileName, bytes: artifact.bytes };
+  });
+  const temporaryFiles = [];
+  const publishedFiles = [];
+  try {
+    for (const item of items) {
+      await verifyDirectoryChain(snapshot.chain);
+      const temporaryPath = path.join(snapshot.directory, '.' + item.fileName + '.' + randomUUID() + '.tmp');
+      const filePath = path.join(snapshot.directory, item.fileName);
+      const temporary = { path: temporaryPath, info: null, destination: filePath };
+      temporaryFiles.push(temporary);
+      const handle = await open(temporaryPath, 'wx', 0o600);
+      try {
+        await verifyDirectoryChain(snapshot.chain);
+        await handle.writeFile(item.bytes);
+        await handle.sync();
+        temporary.info = await handle.stat({ bigint: true });
+        if (!temporary.info.isFile() || temporary.info.size !== BigInt(item.bytes.length)) {
+          throw new Error('A temporary artifact was not fully written.');
+        }
+      } finally {
+        await handle.close();
+      }
+      await verifyDirectoryChain(snapshot.chain);
+      const canonicalTemporary = await realpath(temporaryPath);
+      const temporaryInfo = await lstat(temporaryPath, { bigint: true });
+      if (canonicalTemporary !== temporaryPath || !temporaryInfo.isFile() ||
+          !sameFileIdentity(temporary.info, temporaryInfo)) {
+        throw new Error('A temporary artifact path changed before publication.');
+      }
+    }
+
+    for (const temporary of temporaryFiles) {
+      await verifyDirectoryChain(snapshot.chain);
+      await link(temporary.path, temporary.destination);
+      publishedFiles.push(temporary);
+      const canonicalDestination = await realpath(temporary.destination);
+      const destinationInfo = await lstat(temporary.destination, { bigint: true });
+      if (canonicalDestination !== temporary.destination || !destinationInfo.isFile() ||
+          !sameFileIdentity(temporary.info, destinationInfo)) {
+        throw new Error('A published artifact path changed during verification.');
+      }
+      await verifyDirectoryChain(snapshot.chain);
+    }
+    return temporaryFiles.map((item) => item.destination);
+  } catch (error) {
+    if (error?.code === 'EEXIST') {
+      const conflict = new Error('An artifact with the same name already exists and was not overwritten.');
+      conflict.code = 'EEXIST';
+      throw conflict;
+    }
+    for (const published of publishedFiles) {
+      try {
+        await verifyDirectoryChain(snapshot.chain);
+        const info = await lstat(published.destination, { bigint: true });
+        if (info.isFile() && sameFileIdentity(published.info, info)) await unlink(published.destination);
+      } catch {}
+    }
+    throw error;
+  } finally {
+    for (const temporary of temporaryFiles) {
+      try {
+        await verifyDirectoryChain(snapshot.chain);
+        await unlink(temporary.path);
+      } catch {}
+    }
+  }
+}
+
+export async function readBytesArtifact(runDirectory, fileName) {
+  validateArtifactFileName(fileName);
+  const snapshot = await captureRunDirectory(runDirectory);
+  const filePath = path.join(snapshot.directory, fileName);
+  let handle;
+  try {
+    await verifyDirectoryChain(snapshot.chain);
+    handle = await open(filePath, 'r');
+    const openedInfo = await handle.stat({ bigint: true });
+    if (!openedInfo.isFile()) throw new Error('Saved artifact is not a regular file.');
+
+    const canonicalPath = await realpath(filePath);
+    const pathInfo = await lstat(filePath, { bigint: true });
+    if (canonicalPath !== filePath || !pathInfo.isFile() || !sameArtifactFileVersion(openedInfo, pathInfo)) {
+      throw new Error('Saved artifact path changed while it was being opened. Retry the operation.');
+    }
+    await verifyDirectoryChain(snapshot.chain);
+
+    const bytes = await handle.readFile();
+    const finalInfo = await handle.stat({ bigint: true });
+    const finalPath = await realpath(filePath);
+    const finalPathInfo = await lstat(filePath, { bigint: true });
+    if (!sameArtifactFileVersion(openedInfo, finalInfo) ||
+        !sameArtifactFileVersion(openedInfo, finalPathInfo) ||
+        finalPath !== filePath || BigInt(bytes.length) !== finalInfo.size) {
+      throw new Error('Saved artifact changed while it was being read. Retry the operation.');
+    }
+    await verifyDirectoryChain(snapshot.chain);
+    return bytes;
+  } finally {
+    if (handle) {
+      try { await handle.close(); } catch {}
+    }
+  }
+}
+
+export async function readJsonArtifactWithBytes(runDirectory, fileName) {
+  const bytes = await readBytesArtifact(runDirectory, fileName);
+  try {
+    return { bytes, value: JSON.parse(bytes.toString('utf8')) };
+  } catch {
+    throw new Error('Saved artifact ' + fileName + ' is not valid JSON.');
+  }
 }
 
 export async function readJsonArtifact(runDirectory, fileName) {
-  const bytes = await readFile(path.join(runDirectory, fileName));
-  try {
-    return JSON.parse(bytes.toString('utf8'));
-  } catch {
-    throw new Error(`Saved artifact ${fileName} is not valid JSON.`);
-  }
+  const result = await readJsonArtifactWithBytes(runDirectory, fileName);
+  return result.value;
 }
 
 export async function writeJsonArtifact(runDirectory, fileName, value) {
-  if (typeof fileName !== 'string' || fileName === '' || path.basename(fileName) !== fileName || fileName === '.' || fileName === '..') {
-    throw new TypeError('Artifact file name must be a single safe path component.');
-  }
-  const destination = path.join(runDirectory, fileName);
-  const temporary = path.join(runDirectory, `.${fileName}.${randomUUID()}.tmp`);
-  const json = `${JSON.stringify(value, null, 2)}\n`;
-  let handle;
-  try {
-    handle = await open(temporary, 'wx', 0o600);
-    await handle.writeFile(json, { encoding: 'utf8' });
-    await handle.sync();
-    await handle.close();
-    handle = undefined;
-
-    // A same-directory hard link publishes the fully written inode atomically and
-    // fails with EEXIST instead of replacing a previously saved evidence artifact.
-    await link(temporary, destination);
-  } catch (error) {
-    if (error?.code === 'EEXIST') {
-      const conflict = new Error(`Artifact ${fileName} already exists and will not be overwritten.`);
-      conflict.code = 'EEXIST';
-      throw conflict;
-    }
-    throw error;
-  } finally {
-    if (handle) {
-      try { await handle.close(); } catch {}
-    }
-    // Cleanup must not turn a successfully published artifact into a reported failure.
-    try { await unlink(temporary); } catch {}
-  }
+  validateArtifactFileName(fileName);
+  const snapshot = await captureRunDirectory(runDirectory);
+  const bytes = Buffer.from(JSON.stringify(value, null, 2) + '\n', 'utf8');
+  await writeExclusiveArtifacts(snapshot, [{ fileName, bytes }]);
 }
 
 export async function writeBytesArtifact(runDirectory, fileName, bytes) {
-  if (typeof fileName !== 'string' || fileName === '' || path.basename(fileName) !== fileName || fileName === '.' || fileName === '..') {
-    throw new TypeError('Artifact file name must be a single safe path component.');
-  }
+  validateArtifactFileName(fileName);
   if (!Buffer.isBuffer(bytes)) throw new TypeError('Binary artifact content must be a Buffer.');
-  const destination = path.join(runDirectory, fileName);
-  const temporary = path.join(runDirectory, `.${fileName}.${randomUUID()}.tmp`);
-  let handle;
-  try {
-    handle = await open(temporary, 'wx', 0o600);
-    await handle.writeFile(bytes);
-    await handle.sync();
-    await handle.close();
-    handle = undefined;
-    await link(temporary, destination);
-  } catch (error) {
-    if (error?.code === 'EEXIST') {
-      const conflict = new Error(`Artifact ${fileName} already exists and will not be overwritten.`);
-      conflict.code = 'EEXIST';
-      throw conflict;
-    }
-    throw error;
-  } finally {
-    if (handle) {
-      try { await handle.close(); } catch {}
-    }
-    try { await unlink(temporary); } catch {}
-  }
+  const snapshot = await captureRunDirectory(runDirectory);
+  await writeExclusiveArtifacts(snapshot, [{ fileName, bytes }]);
 }
