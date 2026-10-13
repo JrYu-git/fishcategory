@@ -349,6 +349,11 @@ function renderSnapshot(snapshot) {
   byId('live-state-label').textContent = '本地实时数据';
   clearErrorDiagnostic();
   byId('copy-run-id').dataset.runId = snapshot?.run_id || '';
+  const copyStatus = byId('copy-run-status');
+  if (copyStatus.dataset.runId !== (snapshot?.run_id || '')) {
+    copyStatus.dataset.runId = snapshot?.run_id || '';
+    copyStatus.textContent = '';
+  }
   byId('export-report').disabled = !analysis;
   renderProgress(snapshot);
   renderSummary(profile, request, analysis, verdict);
@@ -935,6 +940,27 @@ function downloadReport() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function copyTextWithFallback(text, returnFocus) {
+  if (typeof document.execCommand !== 'function') return false;
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.readOnly = true;
+  field.tabIndex = -1;
+  field.setAttribute('aria-hidden', 'true');
+  field.style.position = 'fixed';
+  field.style.top = '0';
+  field.style.left = '-10000px';
+  field.style.opacity = '0';
+  document.body.append(field);
+  field.focus({ preventScroll: true });
+  field.select();
+  let copied = false;
+  try { copied = document.execCommand('copy'); } catch { copied = false; }
+  field.remove();
+  if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+  return copied;
+}
+
 async function refreshSelected() {
   if (selectedRunId) await selectRun(selectedRunId, { updateUrl: false, announce: true, focusOnError: true });
   await loadRuns();
@@ -972,14 +998,26 @@ byId('refresh-current').addEventListener('click', refreshSelected);
 byId('load-more').addEventListener('click', () => loadRuns({ append: true }));
 byId('export-report').addEventListener('click', downloadReport);
 byId('copy-run-id').addEventListener('click', async (event) => {
-  const runId = event.currentTarget.dataset.runId;
+  const button = event.currentTarget;
+  const runId = button.dataset.runId;
   if (!runId) return;
+  const status = byId('copy-run-status');
+  let copied = false;
   try {
-    await navigator.clipboard.writeText(runId);
-    event.currentTarget.textContent = '已复制';
-    setTimeout(() => { event.currentTarget.textContent = '复制运行 ID'; }, 1400);
-  } catch {
-    event.currentTarget.textContent = runId;
+    const writeText = navigator.clipboard?.writeText?.bind(navigator.clipboard);
+    if (writeText) {
+      await writeText(runId);
+      copied = true;
+    } else copied = copyTextWithFallback(runId, button);
+  } catch { copied = copyTextWithFallback(runId, button); }
+  if (copied) {
+    const message = '运行 ID 已复制到剪贴板。';
+    status.textContent = '已复制运行 ID';
+    announceStatus(message);
+    setTimeout(() => { if (status.textContent === '已复制运行 ID') status.textContent = ''; }, 2500);
+  } else {
+    status.textContent = `复制失败，请手动复制运行 ID：${runId}`;
+    announceStatus(`复制失败。请手动复制运行 ID：${runId}`);
   }
 });
 
