@@ -180,7 +180,7 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
   if (currentHash !== inputSummary.file_sha256) {
     throw new Error('The CSV changed after profiling. Create a new data profile before running statistics.');
   }
-  const exclusionLog = buildExclusionLog(text, {
+  const exclusionLog = await buildExclusionLog(text, {
     runId: args.run_id,
     fileSha256: currentHash,
     design: request.design,

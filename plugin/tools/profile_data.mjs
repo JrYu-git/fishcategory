@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { rm } from 'node:fs/promises';
-import { classifyCell, isMissingValue, parseCsv } from '../lib/csv.mjs';
+import { classifyCell, isMissingValue, parseCsvAsync } from '../lib/csv.mjs';
 import {
   createRunDirectory,
   MAX_CSV_ROWS,
@@ -132,7 +132,7 @@ export async function profileData(args, { workspaceRoot } = {}) {
   const { bytes, text } = file;
   const fileHash = sha256(bytes);
   const importProvenance = await readImportProvenance(file, fileHash);
-  const rows = parseCsv(text, { maxRows: MAX_CSV_ROWS });
+  const rows = await parseCsvAsync(text, { maxRows: MAX_CSV_ROWS });
   const headers = rows[0].map((header) => header.trim());
   const dataRows = rows.slice(1);
   const issues = [];

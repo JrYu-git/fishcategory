@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, open, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { parseCsv } from './csv.mjs';
+import { parseCsvAsync } from './csv.mjs';
 
 export const MAX_CSV_BYTES = 25 * 1024 * 1024;
 export const MAX_BROWSER_UPLOAD_BYTES = 4 * 1024 * 1024;
@@ -93,7 +93,7 @@ export async function uploadWorkspaceCsv({ file_name: fileName, content_base64: 
   if (storedBytes.length > MAX_CSV_BYTES) throw new Error('The converted CSV exceeds the supported 25 MB limit.');
   let preview = { headers: [], rows: [], header_count: 0, error: null };
   try {
-    const parsed = parseCsv(csvText, { maxRows: MAX_CSV_ROWS });
+    const parsed = await parseCsvAsync(csvText, { maxRows: MAX_CSV_ROWS });
     preview = {
       headers: parsed[0].slice(0, 20).map((cell) => String(cell).slice(0, 80)),
       rows: parsed.slice(1, 4).map((row) => row.slice(0, 20).map((cell) => String(cell).slice(0, 80))),

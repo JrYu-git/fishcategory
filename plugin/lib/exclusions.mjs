@@ -1,12 +1,12 @@
 
 
-import { parseCsv, isMissingValue } from './csv.mjs';
+import { parseCsvAsync, isMissingValue } from './csv.mjs';
 import { readJsonArtifact, readJsonArtifactWithBytes, sha256, writeJsonArtifact } from './workspace.mjs';
 
 const LOG_FILE = 'exclusion-log.json';
 
-export function buildExclusionLog(csvText, { runId, fileSha256, design, beforeColumn, afterColumn, groupLabels = null, dataLayout = 'wide', groupColumn = null, valueColumn = null } = {}) {
-  const rows = parseCsv(csvText);
+export async function buildExclusionLog(csvText, { runId, fileSha256, design, beforeColumn, afterColumn, groupLabels = null, dataLayout = 'wide', groupColumn = null, valueColumn = null } = {}) {
+  const rows = await parseCsvAsync(csvText);
   if (rows.length < 1) throw new Error('CSV has no header row.');
   const headers = rows[0].map((name) => String(name).trim());
   const beforeIndex = headers.indexOf(beforeColumn);

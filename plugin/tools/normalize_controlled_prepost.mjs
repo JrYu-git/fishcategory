@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import path from 'node:path';
-import { classifyCell, parseCsv } from '../lib/csv.mjs';
+import { classifyCell, parseCsvAsync } from '../lib/csv.mjs';
 import { MAX_CSV_BYTES, MAX_CSV_ROWS, readWorkspaceCsv, sha256, writeWorkspaceUploadArtifacts } from '../lib/workspace.mjs';
 
 const csvCell = (value) => {
@@ -17,7 +17,7 @@ export async function normalizeControlledPrepost(args, { workspaceRoot } = {}) {
   if (args.control_group === args.intervention_group || args.baseline_time === args.followup_time) throw new Error('Group labels and time labels must each identify two different levels.');
   const file = await readWorkspaceCsv(args.file_path, workspaceRoot);
   const { bytes, text } = file;
-  const rows = parseCsv(text, { maxRows: MAX_CSV_ROWS });
+  const rows = await parseCsvAsync(text, { maxRows: MAX_CSV_ROWS });
   const headers = rows[0].map((cell) => String(cell).trim());
   if (headers.some((name) => !name) || new Set(headers).size !== headers.length) throw new Error('CSV headers must be non-empty and unique.');
   const indices = Object.fromEntries(mappedColumns.map((name) => [name, headers.indexOf(name)]));

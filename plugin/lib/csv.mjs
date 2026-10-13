@@ -1,3 +1,5 @@
+import { setImmediate as yieldEventLoop } from 'node:timers/promises';
+
 const MISSING_TOKENS = new Set([
   '', 'na', 'n/a', 'n.a.', 'null', 'none', 'nan', 'missing', 'unknown', '.',
 ]);
@@ -7,7 +9,7 @@ const NUMERIC_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
 export const MAX_CSV_COLUMNS = 512;
 export const MAX_CSV_CELLS = 2_000_000;
 
-export function parseCsv(text, {
+function createCsvParser(text, {
   maxRows = 250_000,
   maxColumns = MAX_CSV_COLUMNS,
   maxCells = MAX_CSV_CELLS,
@@ -22,6 +24,7 @@ export function parseCsv(text, {
   let afterQuote = false;
   let recordNumber = 1;
   let totalCells = 0;
+  let index = 0;
 
   const finishCell = () => {
     if (row.length >= maxColumns) {
@@ -48,59 +51,99 @@ export function parseCsv(text, {
     recordNumber += 1;
   };
 
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index];
+  const consumeUntil = (limit) => {
+    for (; index < limit; index += 1) {
+      const character = text[index];
 
-    if (inQuotes) {
-      if (character === '"') {
-        if (text[index + 1] === '"') {
-          cell += '"';
-          index += 1;
+      if (inQuotes) {
+        if (character === '"') {
+          if (text[index + 1] === '"') {
+            cell += '"';
+            index += 1;
+          } else {
+            inQuotes = false;
+            afterQuote = true;
+          }
+        } else if (character === '\r') {
+          cell += '\n';
+          if (text[index + 1] === '\n') index += 1;
         } else {
-          inQuotes = false;
-          afterQuote = true;
+          cell += character;
         }
-      } else if (character === '\r') {
-        cell += '\n';
-        if (text[index + 1] === '\n') index += 1;
-      } else {
-        cell += character;
+        continue;
       }
-      continue;
-    }
 
-    if (afterQuote) {
-      if (character === ',') {
+      if (afterQuote) {
+        if (character === ',') {
+          finishCell();
+        } else if (character === '\n' || character === '\r') {
+          if (character === '\r' && text[index + 1] === '\n') index += 1;
+          finishRow();
+        } else if (character !== ' ' && character !== '\t') {
+          throw new Error(`Unexpected character after a quoted field in CSV record ${recordNumber}`);
+        }
+        continue;
+      }
+
+      if (character === '"') {
+        if (cell.length !== 0) {
+          throw new Error(`Unexpected quote in an unquoted field in CSV record ${recordNumber}`);
+        }
+        inQuotes = true;
+      } else if (character === ',') {
         finishCell();
       } else if (character === '\n' || character === '\r') {
         if (character === '\r' && text[index + 1] === '\n') index += 1;
         finishRow();
-      } else if (character !== ' ' && character !== '\t') {
-        throw new Error(`Unexpected character after a quoted field in CSV record ${recordNumber}`);
+      } else {
+        cell += character;
       }
-      continue;
     }
+  };
 
-    if (character === '"') {
-      if (cell.length !== 0) {
-        throw new Error(`Unexpected quote in an unquoted field in CSV record ${recordNumber}`);
-      }
-      inQuotes = true;
-    } else if (character === ',') {
-      finishCell();
-    } else if (character === '\n' || character === '\r') {
-      if (character === '\r' && text[index + 1] === '\n') index += 1;
-      finishRow();
-    } else {
-      cell += character;
-    }
+  const finish = () => {
+    if (inQuotes) throw new Error(`Unclosed quoted field in CSV record ${recordNumber}`);
+    if (cell.length > 0 || row.length > 0 || afterQuote) finishRow();
+
+    if (rows.length === 0) throw new Error('CSV is empty');
+    return rows;
+  };
+
+  return { length: text.length, consumeUntil, finish };
+}
+
+export function parseCsv(text, options = {}) {
+  const parser = createCsvParser(text, options);
+  parser.consumeUntil(parser.length);
+  return parser.finish();
+}
+
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  if (signal.reason instanceof Error) throw signal.reason;
+  const error = new Error('CSV parsing was cancelled.');
+  error.name = 'AbortError';
+  throw error;
+}
+
+export async function parseCsvAsync(text, {
+  yieldEveryChars = 64 * 1024,
+  signal,
+  ...parseOptions
+} = {}) {
+  if (!Number.isSafeInteger(yieldEveryChars) || yieldEveryChars < 1) {
+    throw new TypeError('yieldEveryChars must be a positive safe integer.');
   }
-
-  if (inQuotes) throw new Error(`Unclosed quoted field in CSV record ${recordNumber}`);
-  if (cell.length > 0 || row.length > 0 || afterQuote) finishRow();
-
-  if (rows.length === 0) throw new Error('CSV is empty');
-  return rows;
+  const parser = createCsvParser(text, parseOptions);
+  throwIfAborted(signal);
+  for (let end = Math.min(yieldEveryChars, parser.length); end < parser.length; end = Math.min(end + yieldEveryChars, parser.length)) {
+    parser.consumeUntil(end);
+    await yieldEventLoop();
+    throwIfAborted(signal);
+  }
+  parser.consumeUntil(parser.length);
+  throwIfAborted(signal);
+  return parser.finish();
 }
 
 export function classifyCell(rawValue) {
