@@ -1,11 +1,11 @@
 import { basename } from 'node:path';
-import { readFile, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { classifyCell, isMissingValue, parseCsv } from '../lib/csv.mjs';
 import {
   createRunDirectory,
   MAX_CSV_ROWS,
-  readUtf8File,
-  resolveWorkspaceCsv,
+  readWorkspaceCsv,
+  readWorkspaceFile,
   sha256,
   writeJsonArtifact,
 } from '../lib/workspace.mjs';
@@ -101,7 +101,12 @@ async function readImportProvenance(file, outputHash) {
   if (!/^(?:normalized|did-changes)-[0-9a-f-]{36}\.csv$/u.test(file.fileName)) return null;
   let metadata;
   try {
-    metadata = JSON.parse(await readFile(file.absolutePath.slice(0, -4) + '.source.json', 'utf8'));
+    const sidecar = await readWorkspaceFile(file.absolutePath.slice(0, -4) + '.source.json', file.root, {
+      expectedExtension: '.json',
+      maxBytes: 1024 * 1024,
+      label: 'CSV source metadata',
+    });
+    metadata = JSON.parse(sidecar.bytes.toString('utf8'));
   } catch (error) {
     if (error?.code === 'ENOENT') return null;
     throw new Error('The normalized CSV source metadata is unreadable. Normalize the source files again.');
@@ -114,8 +119,7 @@ async function readImportProvenance(file, outputHash) {
     if (typeof source?.path !== 'string' || !/^[0-9a-f]{64}$/u.test(source.sha256 ?? '')) {
       throw new Error('The normalized CSV source metadata is invalid.');
     }
-    const original = await resolveWorkspaceCsv(source.path, file.root);
-    const input = await readUtf8File(original.absolutePath);
+    const input = await readWorkspaceCsv(source.path, file.root);
     if (sha256(input.bytes) !== source.sha256) throw new Error('A normalized CSV source file changed after conversion. Normalize it again.');
   }
   return metadata;
@@ -124,8 +128,8 @@ async function readImportProvenance(file, outputHash) {
 export async function profileData(args, { workspaceRoot } = {}) {
   validateProfileArgs(args);
 
-  const file = await resolveWorkspaceCsv(args.file_path, workspaceRoot);
-  const { bytes, text } = await readUtf8File(file.absolutePath);
+  const file = await readWorkspaceCsv(args.file_path, workspaceRoot);
+  const { bytes, text } = file;
   const fileHash = sha256(bytes);
   const importProvenance = await readImportProvenance(file, fileHash);
   const rows = parseCsv(text, { maxRows: MAX_CSV_ROWS });

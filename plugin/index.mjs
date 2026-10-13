@@ -209,6 +209,7 @@ function translateToolError(message, code) {
   if (/active Agnes workspace could not be determined|workspace-bound session/iu.test(message)) return '没有识别到当前工作区。请从便携包启动 AGH，并在工作区会话中重试。';
   if (/run_id must be the (?:exact )?UUID|run_id is required/iu.test(message)) return '运行编号无效或缺失。请使用数据画像工具刚返回的完整 UUID，不要自行编造或截短。';
   if (/CSV changed after profiling|source file changed after conversion/iu.test(message)) return 'CSV 在创建数据画像后发生了变化。请重新创建数据画像，并基于新画像确认分析计划。';
+  if (/path or contents changed while the file was being opened/iu.test(message)) return '文件在校验或读取期间发生了变化。请关闭正在编辑该文件的程序后重试；如果仍失败，请重新选择该文件。';
   if (/existing .*?(?:does not match|failed its SHA-256)|artifacts do not share/iu.test(message)) return '已保存的分析文件与当前运行编号或数据不一致。请重新创建数据画像以生成新的运行编号。';
   if (code === 'WORKSPACE') return '当前工作区或文件不可访问。请确认文件仍位于工作区内、名称正确且文件夹未被移动。';
   if (code === 'DATA') return '请核对 CSV 表头、数据值、配对编号和组别标签；修正源文件后重新创建数据画像。';

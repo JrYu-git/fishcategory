@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { classifyCell, parseCsv } from '../lib/csv.mjs';
-import { MAX_CSV_BYTES, MAX_CSV_ROWS, pathIsWithin, readUtf8File, resolveWorkspaceCsv, sha256 } from '../lib/workspace.mjs';
+import { MAX_CSV_BYTES, MAX_CSV_ROWS, pathIsWithin, readWorkspaceCsv, sha256 } from '../lib/workspace.mjs';
 
 const csvCell = (value) => {
   const text = String(value ?? '');
@@ -15,8 +15,8 @@ export async function normalizeControlledPrepost(args, { workspaceRoot } = {}) {
   const mappedColumns = [args.unit_column, args.group_column, args.time_column, args.value_column];
   if (new Set(mappedColumns).size !== mappedColumns.length) throw new Error('Unit, group, time, and value columns must be distinct.');
   if (args.control_group === args.intervention_group || args.baseline_time === args.followup_time) throw new Error('Group labels and time labels must each identify two different levels.');
-  const file = await resolveWorkspaceCsv(args.file_path, workspaceRoot);
-  const { bytes, text } = await readUtf8File(file.absolutePath);
+  const file = await readWorkspaceCsv(args.file_path, workspaceRoot);
+  const { bytes, text } = file;
   const rows = parseCsv(text, { maxRows: MAX_CSV_ROWS });
   const headers = rows[0].map((cell) => String(cell).trim());
   if (headers.some((name) => !name) || new Set(headers).size !== headers.length) throw new Error('CSV headers must be non-empty and unique.');

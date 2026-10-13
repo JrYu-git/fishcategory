@@ -137,9 +137,9 @@ export async function uploadWorkspaceCsv({ file_name: fileName, content_base64: 
   };
 }
 
-export async function resolveWorkspaceCsv(filePath, workspaceRoot) {
+async function resolveWorkspaceFile(filePath, workspaceRoot, { expectedExtension, maxBytes, label }) {
   if (typeof filePath !== 'string' || filePath.trim() === '') {
-    throw new Error('file_path must name a CSV file inside the active workspace.');
+    throw new Error(`${label} path must name a file inside the active workspace.`);
   }
 
   const root = await resolveWorkspaceRoot(workspaceRoot);
@@ -150,7 +150,7 @@ export async function resolveWorkspaceCsv(filePath, workspaceRoot) {
   try {
     canonicalPath = await realpath(unresolvedPath);
   } catch (error) {
-    if (error?.code === 'ENOENT') {
+    if (error?.code === 'ENOENT' && expectedExtension === '.csv') {
       throw Object.assign(new Error(`CSV file was not found: "${filePath}". Put it inside the workspace and pass a workspace-relative path, such as "examples/study.csv".`), { code: 'CSV_NOT_FOUND' });
     }
     throw error;
@@ -159,14 +159,9 @@ export async function resolveWorkspaceCsv(filePath, workspaceRoot) {
   if (!pathIsWithin(root, canonicalPath)) {
     throw new Error('The CSV path resolves outside the active workspace. Copy the CSV into the workspace and pass its workspace-relative path.');
   }
-  if (path.extname(canonicalPath).toLocaleLowerCase('en-US') !== '.csv') {
-    throw new Error('Only .csv files are supported.');
-  }
-
-  const fileInfo = await stat(canonicalPath);
-  if (!fileInfo.isFile()) throw new Error('The selected CSV path is not a regular file.');
-  if (fileInfo.size > MAX_CSV_BYTES) {
-    throw new Error(`CSV files must be no larger than ${MAX_CSV_BYTES / (1024 * 1024)} MB.`);
+  if (expectedExtension && path.extname(canonicalPath).toLocaleLowerCase('en-US') !== expectedExtension) {
+    if (expectedExtension === '.csv') throw new Error('Only .csv files are supported.');
+    throw new Error(`${label} must use the ${expectedExtension} file type.`);
   }
 
   return {
@@ -174,8 +169,78 @@ export async function resolveWorkspaceCsv(filePath, workspaceRoot) {
     absolutePath: canonicalPath,
     relativePath: path.relative(root, canonicalPath).split(path.sep).join('/'),
     fileName: path.basename(canonicalPath),
-    fileSizeBytes: fileInfo.size,
   };
+}
+
+function sameFileVersion(left, right) {
+  const hasFileIdentity = left.ino !== 0n && right.ino !== 0n;
+  if (hasFileIdentity && (left.dev !== right.dev || left.ino !== right.ino)) return false;
+  return left.size === right.size && left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs;
+}
+
+function changedWorkspaceFileError(label) {
+  return Object.assign(new Error(`${label} path or contents changed while the file was being opened. Retry the operation; if it keeps happening, close programs that are editing the file.`), { code: 'CONFLICT' });
+}
+
+export async function readWorkspaceFile(filePath, workspaceRoot, { expectedExtension, maxBytes = MAX_CSV_BYTES, label = 'File' } = {}) {
+  const file = await resolveWorkspaceFile(filePath, workspaceRoot, { expectedExtension, maxBytes, label });
+  let handle;
+  try {
+    handle = await open(file.absolutePath, 'r');
+    const openedInfo = await handle.stat({ bigint: true });
+    if (!openedInfo.isFile()) throw new Error(`${label} path is not a regular file.`);
+    if (openedInfo.size > BigInt(maxBytes)) {
+      if (expectedExtension === '.csv') throw new Error(`CSV files must be no larger than ${MAX_CSV_BYTES / (1024 * 1024)} MB.`);
+      throw new Error(`${label} is larger than the supported ${maxBytes}-byte limit.`);
+    }
+
+    let currentPath;
+    try {
+      currentPath = await realpath(file.absolutePath);
+    } catch {
+      throw changedWorkspaceFileError(label);
+    }
+    if (!pathIsWithin(file.root, currentPath) || path.relative(file.absolutePath, currentPath) !== '') {
+      throw changedWorkspaceFileError(label);
+    }
+    const currentInfo = await stat(currentPath, { bigint: true });
+    if (!currentInfo.isFile() || !sameFileVersion(openedInfo, currentInfo)) throw changedWorkspaceFileError(label);
+
+    const bytes = await handle.readFile();
+    const finalInfo = await handle.stat({ bigint: true });
+    if (!sameFileVersion(openedInfo, finalInfo) || BigInt(bytes.length) !== finalInfo.size) {
+      throw changedWorkspaceFileError(label);
+    }
+    if (bytes.length > maxBytes) {
+      if (expectedExtension === '.csv') throw new Error(`CSV files must be no larger than ${MAX_CSV_BYTES / (1024 * 1024)} MB.`);
+      throw new Error(`${label} is larger than the supported ${maxBytes}-byte limit.`);
+    }
+    return { ...file, bytes, fileSizeBytes: bytes.length };
+  } catch (error) {
+    if (error?.code === 'ENOENT' && expectedExtension === '.csv') {
+      throw Object.assign(new Error(`CSV file was not found: "${filePath}". Put it inside the workspace and pass a workspace-relative path, such as "examples/study.csv".`), { code: 'CSV_NOT_FOUND' });
+    }
+    throw error;
+  } finally {
+    if (handle) {
+      try { await handle.close(); } catch {}
+    }
+  }
+}
+
+export async function readWorkspaceCsv(filePath, workspaceRoot) {
+  const file = await readWorkspaceFile(filePath, workspaceRoot, {
+    expectedExtension: '.csv',
+    maxBytes: MAX_CSV_BYTES,
+    label: 'CSV',
+  });
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes);
+  } catch {
+    throw new Error('The CSV is not valid UTF-8 text. Export it as UTF-8 and try again.');
+  }
+  return { ...file, text };
 }
 
 export async function readUtf8File(filePath) {

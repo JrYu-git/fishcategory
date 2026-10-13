@@ -4,9 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import {
   readJsonArtifact,
-  readUtf8File,
   resolveRunDirectory,
-  resolveWorkspaceCsv,
+  readWorkspaceCsv,
   sha256,
   writeJsonArtifact,
 } from '../lib/workspace.mjs';
@@ -165,8 +164,8 @@ export async function runStats(args, { workspaceRoot, pythonExecutable } = {}) {
   let text;
   let inputSource = 'workspace_csv';
   try {
-    const file = await resolveWorkspaceCsv(request.file_path, run.root);
-    ({ bytes, text } = await readUtf8File(file.absolutePath));
+    const file = await readWorkspaceCsv(request.file_path, run.root);
+    ({ bytes, text } = file);
   } catch (error) {
     if (error?.code !== 'CSV_NOT_FOUND' || !request.archive_input_snapshot) throw error;
     ({ bytes, text } = await readArchivedInput(run, inputSummary));

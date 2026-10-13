@@ -4,8 +4,7 @@ import {
   RUN_ID_PATTERN,
   readJsonArtifact,
   resolveRunDirectory,
-  resolveWorkspaceCsv,
-  readUtf8File,
+  readWorkspaceCsv,
   sha256,
   writeBytesArtifact,
   writeJsonArtifact,
@@ -68,8 +67,8 @@ async function ensureInputSnapshot(run, request, workspaceRoot) {
 
   let fileName = metadata?.file_name;
   if (!bytes) {
-    const file = await resolveWorkspaceCsv(request.file_path, workspaceRoot);
-    const source = await readUtf8File(file.absolutePath);
+    const file = await readWorkspaceCsv(request.file_path, workspaceRoot);
+    const source = file;
     if (sha256(source.bytes) !== request.file_sha256) throw new Error('The CSV changed after profiling. Create a new data profile before archiving it.');
     fileName = file.fileName;
     try {
