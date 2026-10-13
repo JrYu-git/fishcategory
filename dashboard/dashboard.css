@@ -246,3 +246,92 @@ h1 { margin-bottom: 8px; font-size: clamp(26px, 3vw, 36px); font-weight: 650; le
   .welcome-card { min-height: 330px; padding: 25px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
+
+@media (prefers-contrast: more) {
+  :root {
+    --line: rgba(220, 235, 250, .42);
+    --line-bright: rgba(235, 245, 255, .72);
+    --muted: #c2d0df;
+    --soft: #aabdce;
+  }
+  button:focus-visible, a:focus-visible, summary:focus-visible,
+  [role="tabpanel"]:focus-visible, .table-scroll:focus-visible {
+    outline-width: 3px;
+  }
+  .metric-card, .surface-card, .decision-card, .progress-card,
+  .decision-explanation, .group-analysis-section, .sensitivity-row {
+    border-color: var(--line);
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --page: Canvas;
+    --sidebar: Canvas;
+    --surface: Canvas;
+    --surface-raised: Canvas;
+    --line: CanvasText;
+    --line-bright: CanvasText;
+    --text: CanvasText;
+    --muted: CanvasText;
+    --soft: CanvasText;
+    --mint: Highlight;
+    --blue: LinkText;
+    --amber: LinkText;
+    --red: CanvasText;
+  }
+  body, .sidebar, .main-content, .welcome-card, .metric-card,
+  .surface-card, .decision-card, .progress-card, .decision-explanation,
+  .group-analysis-section, .chart-tabs, .plan-strip {
+    background: Canvas;
+    background-image: none;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+  .brand-mark, .run-item, .state-chip, .decision-category,
+  .threshold-compare, .sensitivity-row {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .metric-card.metric-accent, .decision-category.no_meaningful_improvement_detected,
+  .decision-category.not_enough_evidence, .decision-category.pending,
+  .decision-explanation.professional-explanation,
+  .decision-explanation.plain-explanation {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .run-item.is-selected, .chart-tabs button[aria-selected="true"] {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+    background: Canvas;
+    color: Highlight;
+  }
+  .primary-button, .secondary-button, .quiet-button, .icon-button,
+  .load-more, .chart-tabs button {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+    box-shadow: none;
+  }
+  .primary-button { background: Highlight; color: HighlightText; }
+  .live-state, .local-indicator, .decision-summary,
+  .decision-explanation p, .metric-value, .detail-row strong,
+  .group-analysis-table td, .text-list ul, .plan-strip p {
+    color: CanvasText;
+  }
+  .chart-track, .chart-zero, .chart-axis-line { stroke: CanvasText; }
+  .chart-threshold, .color-difference { stroke: LinkText; fill: LinkText; }
+  .chart-interval, .color-after, .swatch-after { stroke: Highlight; fill: Highlight; }
+  .color-before, .swatch-before { stroke: LinkText; fill: LinkText; }
+  .chart-estimate { stroke: Canvas; fill: Highlight; }
+  .chart-title, .chart-axis, .chart-small, .chart-row-label { fill: CanvasText; }
+  .histogram-bar, .quartile-band { opacity: 1; }
+  button:focus-visible, a:focus-visible, summary:focus-visible,
+  [role="tabpanel"]:focus-visible, .table-scroll:focus-visible,
+  h2[tabindex="-1"]:focus {
+    outline: 2px solid Highlight;
+    outline-offset: 3px;
+  }
+}
