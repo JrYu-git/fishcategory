@@ -1,6 +1,6 @@
 {
   "name": "research-evidence-agent",
-  "version": "0.9.14",
+  "version": "0.9.15",
   "description": "An evidence-first Agnes Harness plugin for paired and independent continuous outcomes, multi-group continuous comparisons, and two-group independent binary outcomes.",
   "private": true,
   "license": "MIT",
@@ -20,7 +20,8 @@
     "examples/**",
     "evals/**",
     "requirements.txt",
-    "README.md"
+    "README.md",
+    "scripts/check-contract-drift.mjs"
   ],
   "agnes": {
     "plugins": [

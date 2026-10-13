@@ -657,7 +657,41 @@
       "type": [
         "object",
         "null"
-      ]
+      ],
+      "required": [
+        "method_id",
+        "lower_bound",
+        "upper_bound",
+        "missing_measurement_count",
+        "scale_minimum",
+        "scale_maximum",
+        "interpretation"
+      ],
+      "properties": {
+        "method_id": {
+          "const": "outcome_range_worst_case_mean_bounds_v1"
+        },
+        "lower_bound": {
+          "type": "number"
+        },
+        "upper_bound": {
+          "type": "number"
+        },
+        "missing_measurement_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scale_minimum": {
+          "type": "number"
+        },
+        "scale_maximum": {
+          "type": "number"
+        },
+        "interpretation": {
+          "const": "Deterministic worst/best-case mean bounds under the declared outcome range; not a confidence interval and not an imputation."
+        }
+      },
+      "additionalProperties": false
     },
     "chart_data": {
       "type": "object",

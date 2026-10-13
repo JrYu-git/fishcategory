@@ -19,3 +19,6 @@
 2. 每个主分析 `method_id` 必须同时出现在统计 runner 输出、`analysis-result.schema.json`、运行时结果校验器和规则登记中；各处的适用条件及输出字段应一致。数据转换的 `transformation.method_id` 也应在规则登记中单独注明，不能与主统计方法混为一谈。
 3. `analysis-request.schema.json` 表达可静态检查的字段组合；工具入口负责校验需要画像、组标签或用户确认才能判断的约束。schema 放宽时不能被解释为运行时绕过。
 4. package、Skill、workflow、schema 和 runner 版本各自递增；分析产物的 provenance 哈希用于锁定实际文件内容，不用“版本号相同”代替内容核验。
+## 自动漂移检查
+
+维护者可在插件目录运行 node scripts/check-contract-drift.mjs，无需安装第三方依赖。检查器比对主方法、敏感性方法、缺失数据边界和数据转换在规则登记、schema、runner 与校验器中的标识，并核对缺失数据边界的输出字段。它只检查结构化契约是否相互一致，不能验证自然语言说明、科学适用性或统计方法选择是否恰当。

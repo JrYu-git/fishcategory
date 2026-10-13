@@ -26,7 +26,9 @@
       "limitations": [
         "Requires valid paired measurements and an appropriate t model for within-unit differences.",
         "The tool does not assess outliers, repeated-measure structures, or missingness mechanisms."
-      ]
+      ],
+      "category": "primary",
+      "method_id": "paired_t_test_mean_difference_v1"
     },
     {
       "id": "welch_t_test_mean_difference_v1",
@@ -52,7 +54,9 @@
       "limitations": [
         "Observations must be independent within and between groups.",
         "The tool does not assess clustering, outliers, or repeated-measure structures."
-      ]
+      ],
+      "category": "primary",
+      "method_id": "welch_t_test_mean_difference_v1"
     },
     {
       "id": "fisher_exact_risk_difference_newcombe_v1",
@@ -81,7 +85,9 @@
         "Supports exactly two independent groups; paired binary, McNemar, and multi-group binary analyses are unsupported.",
         "The p-value uses Fisher's probability-ordering two-sided convention; no single test statistic or degrees of freedom is reported.",
         "The interval is an unadjusted per-outcome interval; cross-outcome multiplicity correction is not implemented."
-      ]
+      ],
+      "category": "primary",
+      "method_id": "fisher_exact_risk_difference_newcombe_v1"
     },
     {
       "id": "p_value_interpretation_asa_2016",
@@ -146,7 +152,9 @@
         "Zeros are excluded using the Wilcox convention.",
         "The null concerns symmetry of the paired-difference distribution about zero; this p-value does not test a mean difference or practical threshold.",
         "The large-sample result is an approximation."
-      ]
+      ],
+      "category": "sensitivity",
+      "method_id": "wilcoxon_signed_rank_v1"
     },
     {
       "id": "paired_sign_test_sensitivity_v1",
@@ -169,7 +177,9 @@
         "Zero differences are excluded.",
         "The test discards change magnitude and is often less powerful than methods that use magnitudes.",
         "The p-value does not test a mean difference or practical threshold."
-      ]
+      ],
+      "category": "sensitivity",
+      "method_id": "paired_sign_test_v1"
     },
     {
       "id": "mann_whitney_u_sensitivity_v1",
@@ -194,7 +204,9 @@
         "The null is equality of distributions, not equality of means.",
         "A significant rank test does not establish a practically meaningful mean difference.",
         "The large-sample result is an approximation."
-      ]
+      ],
+      "category": "sensitivity",
+      "method_id": "mann_whitney_u_v1"
     },
     {
       "id": "aggregate_chart_data_v1",
@@ -249,7 +261,9 @@
         "Only the pre-specified primary contrast confidence interval is used for threshold adjudication; an omnibus p-value does not establish which groups differ.",
         "Holm adjusted p-values and Bonferroni simultaneous intervals control the familywise error for this set of pairwise comparisons; comparisons across outcomes or separate runs are not adjusted.",
         "Scale-bounds missing-data sensitivity is not available for multi-group analyses."
-      ]
+      ],
+      "category": "primary",
+      "method_id": "welch_one_way_anova_holm_v1"
     },
     {
       "id": "difference_in_differences_change_scores_v1",
@@ -279,6 +293,34 @@
         "The output is a change-score comparison, not an ANCOVA or mixed model.",
         "Causal interpretation in non-randomized studies additionally requires defensible parallel trends, no relevant differential co-interventions, and no relevant composition changes.",
         "This transformation does not support more than two groups or unpaired/incomplete time records."
+      ],
+      "category": "transformation",
+      "method_id": "difference_in_differences_change_scores_v1"
+    },
+    {
+      "id": "outcome_range_worst_case_mean_bounds_v1",
+      "category": "missing_sensitivity",
+      "method_id": "outcome_range_worst_case_mean_bounds_v1",
+      "source": [
+        "https://doi.org/10.1080/01621459.2000.10473902"
+      ],
+      "applicability": "Sensitivity analysis for continuous outcomes with a user-declared finite outcome range and missing measurements in a supported paired or two-group independent design.",
+      "implementation": "scripts/statistics_support.py: deterministic worst/best-case bounds for the mean difference by assigning every missing value to the declared scale endpoint that minimizes or maximizes the contrast.",
+      "parameters": [
+        "study design",
+        "declared scale minimum and maximum",
+        "planned observation rows including missing measurements"
+      ],
+      "output_fields": [
+        "missing_sensitivity.lower_bound",
+        "missing_sensitivity.upper_bound",
+        "missing_sensitivity.missing_measurement_count",
+        "missing_sensitivity.interpretation"
+      ],
+      "limitations": [
+        "These are deterministic range bounds, not a confidence interval, imputation, or a model for the missingness mechanism.",
+        "Bounds can be wide and only apply when the declared outcome range is valid for every planned observation.",
+        "This calculation does not establish causal effects and is unsupported for multi-group or binary outcomes."
       ]
     }
   ]
