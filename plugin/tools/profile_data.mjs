@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 import { rm } from 'node:fs/promises';
+import { setImmediate as yieldEventLoop } from 'node:timers/promises';
 import { classifyCell, isMissingValue, parseCsvAsync } from '../lib/csv.mjs';
 import {
   createRunDirectory,
@@ -51,16 +52,41 @@ function validateProfileArgs(args) {
   }
 }
 
-function summarizeColumn(name, index, dataRows) {
+const PROFILE_YIELD_ROWS = 8192;
+const PROFILE_YIELD_CELLS = 32768;
+
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  if (signal.reason instanceof Error) throw signal.reason;
+  const error = new Error('CSV profiling was cancelled.');
+  error.name = 'AbortError';
+  throw error;
+}
+
+function yieldForRows(index, signal) {
+  if ((index + 1) % PROFILE_YIELD_ROWS !== 0) return null;
+  return yieldEventLoop().then(() => throwIfAborted(signal));
+}
+
+function yieldForCells(work, signal) {
+  work.count += 1;
+  if (work.count % PROFILE_YIELD_CELLS !== 0) return null;
+  return yieldEventLoop().then(() => throwIfAborted(signal));
+}
+
+async function summarizeColumn(name, index, dataRows, work, signal) {
   let numericCount = 0;
   let missingCount = 0;
   let nonNumericCount = 0;
 
-  for (const row of dataRows) {
+  for (let rowIndex = 0; rowIndex < dataRows.length; rowIndex += 1) {
+    const row = dataRows[rowIndex];
     const cell = classifyCell(row[index]);
     if (cell.kind === 'numeric') numericCount += 1;
     else if (cell.kind === 'missing') missingCount += 1;
     else nonNumericCount += 1;
+    const pendingYield = yieldForCells(work, signal);
+    if (pendingYield) await pendingYield;
   }
 
   const nonEmptyCount = dataRows.length - missingCount;
@@ -72,19 +98,22 @@ function summarizeColumn(name, index, dataRows) {
   return { name, inferred_type: inferredType, non_empty_count: nonEmptyCount, numeric_count: numericCount, missing_count: missingCount, non_numeric_count: nonNumericCount };
 }
 
-function firstRowsWith(dataRows, columnIndex, kind) {
+async function firstRowsWith(dataRows, columnIndex, kind, signal) {
   const selected = [];
   for (let index = 0; index < dataRows.length && selected.length < 10; index += 1) {
     if (classifyCell(dataRows[index][columnIndex]).kind === kind) selected.push(index + 1);
+    const pendingYield = yieldForRows(index, signal);
+    if (pendingYield) await pendingYield;
   }
   return selected;
 }
 
-function keySummary(dataRows, keyIndex) {
+async function keySummary(dataRows, keyIndex, signal) {
   let missingCount = 0;
   let duplicateCount = 0;
   const seen = new Set();
-  for (const row of dataRows) {
+  for (let index = 0; index < dataRows.length; index += 1) {
+    const row = dataRows[index];
     const value = String(row[keyIndex] ?? '').trim();
     if (isMissingValue(value)) {
       missingCount += 1;
@@ -93,6 +122,8 @@ function keySummary(dataRows, keyIndex) {
     } else {
       seen.add(value);
     }
+    const pendingYield = yieldForRows(index, signal);
+    if (pendingYield) await pendingYield;
   }
   return { unique_count: seen.size, missing_count: missingCount, duplicate_count: duplicateCount };
 }
@@ -125,14 +156,14 @@ async function readImportProvenance(file, outputHash) {
   return metadata;
 }
 
-export async function profileData(args, { workspaceRoot } = {}) {
+export async function profileData(args, { workspaceRoot, signal } = {}) {
   validateProfileArgs(args);
 
   const file = await readWorkspaceCsv(args.file_path, workspaceRoot);
   const { bytes, text } = file;
   const fileHash = sha256(bytes);
   const importProvenance = await readImportProvenance(file, fileHash);
-  const rows = await parseCsvAsync(text, { maxRows: MAX_CSV_ROWS });
+  const rows = await parseCsvAsync(text, { maxRows: MAX_CSV_ROWS, signal });
   const headers = rows[0].map((header) => header.trim());
   const dataRows = rows.slice(1);
   const issues = [];
@@ -154,12 +185,18 @@ export async function profileData(args, { workspaceRoot } = {}) {
   if (hasDuplicateHeader) issues.push('Column names must be unique after trimming spaces.');
 
   const expectedWidth = headers.length;
-  const malformedRows = dataRows.reduce((indices, row, index) => {
-    if (row.length !== expectedWidth) indices.push(index + 1);
-    return indices;
-  }, []);
-  if (malformedRows.length > 0) {
-    issues.push(`${malformedRows.length} CSV data row(s) have a different number of cells than the header; first affected row(s): ${malformedRows.slice(0, 10).join(', ')}.`);
+  let malformedRowCount = 0;
+  const malformedRows = [];
+  for (let index = 0; index < dataRows.length; index += 1) {
+    if (dataRows[index].length !== expectedWidth) {
+      malformedRowCount += 1;
+      if (malformedRows.length < 10) malformedRows.push(index + 1);
+    }
+    const pendingYield = yieldForRows(index, signal);
+    if (pendingYield) await pendingYield;
+  }
+  if (malformedRowCount > 0) {
+    issues.push(`${malformedRowCount} CSV data row(s) have a different number of cells than the header; first affected row(s): ${malformedRows.join(', ')}.`);
   }
 
   const layout = args.data_layout ?? 'wide';
@@ -176,7 +213,11 @@ export async function profileData(args, { workspaceRoot } = {}) {
   if (keyName && keyIndex < 0) issues.push(`Pairing key column "${keyName}" was not found.`);
   if (keyName && [beforeIndex, afterIndex].includes(keyIndex)) issues.push('The pairing key must be a separate column from the measurements.');
 
-  const columns = headers.map((name, index) => summarizeColumn(name, index, dataRows));
+  const profileWork = { count: 0 };
+  const columns = [];
+  for (let index = 0; index < headers.length; index += 1) {
+    columns.push(await summarizeColumn(headers[index], index, dataRows, profileWork, signal));
+  }
   let beforeColumn = columns[beforeIndex] ?? null;
   let afterColumn = columns[afterIndex] ?? null;
   let groupSummaries = [];
@@ -184,13 +225,19 @@ export async function profileData(args, { workspaceRoot } = {}) {
     const labels = (args.group_labels ?? [args.before_column, args.after_column]).map((label) => label.trim());
     const groupRows = new Map(labels.map((label) => [label, []]));
     const unexpectedGroups = [];
-    dataRows.forEach((row, index) => {
+    for (let index = 0; index < dataRows.length; index += 1) {
+      const row = dataRows[index];
       const group = String(row[groupIndex] ?? '').trim();
       if (groupRows.has(group)) groupRows.get(group).push(row);
       else unexpectedGroups.push(index + 1);
-    });
+      const pendingYield = yieldForRows(index, signal);
+      if (pendingYield) await pendingYield;
+    }
     if (unexpectedGroups.length) issues.push(`Long-layout group values must match the selected group_labels exactly${args.group_labels ? '' : ` (found more than the two selected labels; provide group_labels for 3+ groups)`}; first unexpected data row(s): ${unexpectedGroups.slice(0, 10).join(', ')}.`);
-    const summaries = new Map(labels.map((label) => [label, summarizeColumn(label, valueIndex, groupRows.get(label))]));
+    const summaries = new Map();
+    for (const label of labels) {
+      summaries.set(label, await summarizeColumn(label, valueIndex, groupRows.get(label), profileWork, signal));
+    }
     beforeColumn = summaries.get(args.before_column) ?? null;
     afterColumn = summaries.get(args.after_column) ?? null;
     groupSummaries = labels.map((label) => {
@@ -204,10 +251,10 @@ export async function profileData(args, { workspaceRoot } = {}) {
   const afterNonNumeric = afterColumn?.non_numeric_count ?? 0;
 
   if (beforeNonNumeric > 0 && layout === 'wide') {
-    issues.push(`The before column contains ${beforeNonNumeric} non-numeric value(s); first affected data row(s): ${firstRowsWith(dataRows, beforeIndex, 'nonnumeric').join(', ')}. Correct them before analysis.`);
+    issues.push(`The before column contains ${beforeNonNumeric} non-numeric value(s); first affected data row(s): ${(await firstRowsWith(dataRows, beforeIndex, 'nonnumeric', signal)).join(', ')}. Correct them before analysis.`);
   }
   if (afterNonNumeric > 0 && layout === 'wide') {
-    issues.push(`The after column contains ${afterNonNumeric} non-numeric value(s); first affected data row(s): ${firstRowsWith(dataRows, afterIndex, 'nonnumeric').join(', ')}. Correct them before analysis.`);
+    issues.push(`The after column contains ${afterNonNumeric} non-numeric value(s); first affected data row(s): ${(await firstRowsWith(dataRows, afterIndex, 'nonnumeric', signal)).join(', ')}. Correct them before analysis.`);
   }
   if (layout === 'long' && (groupSummaries ?? []).some((group) => group.non_numeric_count > 0)) {
     issues.push(`Long-layout value column contains ${groupSummaries.reduce((total, group) => total + group.non_numeric_count, 0)} non-numeric measurement(s). Correct the affected rows before analysis.`);
@@ -218,7 +265,7 @@ export async function profileData(args, { workspaceRoot } = {}) {
   if (args.design === 'paired') {
     if (keyIndex >= 0) {
       pairingBasis = 'id_column';
-      pairingKeyStats = keySummary(dataRows, keyIndex);
+      pairingKeyStats = await keySummary(dataRows, keyIndex, signal);
       if (pairingKeyStats.missing_count > 0) issues.push(`The pairing key has ${pairingKeyStats.missing_count} missing value(s). Every experimental unit needs an ID.`);
       if (pairingKeyStats.duplicate_count > 0) issues.push(`The pairing key has ${pairingKeyStats.duplicate_count} duplicate value(s). Each experimental unit ID must be unique.`);
     } else if (args.row_order_confirmed) {
@@ -232,9 +279,13 @@ export async function profileData(args, { workspaceRoot } = {}) {
   const availableAfterCount = afterColumn?.numeric_count ?? 0;
   if (beforeIndex >= 0 && afterIndex >= 0) {
     if (args.design === 'paired') {
-      completePairCount = dataRows.reduce((count, row) => (
-        classifyCell(row[beforeIndex]).kind === 'numeric' && classifyCell(row[afterIndex]).kind === 'numeric' ? count + 1 : count
-      ), 0);
+      completePairCount = 0;
+      for (let index = 0; index < dataRows.length; index += 1) {
+        const row = dataRows[index];
+        if (classifyCell(row[beforeIndex]).kind === 'numeric' && classifyCell(row[afterIndex]).kind === 'numeric') completePairCount += 1;
+        const pendingYield = yieldForRows(index, signal);
+        if (pendingYield) await pendingYield;
+      }
       droppedIncompletePairs = dataRows.length - completePairCount;
       if (droppedIncompletePairs > 0) {
         warnings.push(`${droppedIncompletePairs} incomplete pair(s) were found. The analysis request must record whether complete-case exclusion is allowed; the statistical runner blocks exclusion by default.`);

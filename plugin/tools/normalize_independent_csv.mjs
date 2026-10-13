@@ -1,13 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
 import path from 'node:path';
-import { classifyCell, parseCsvAsync } from '../lib/csv.mjs';
+import { classifyCell, parseCsvAsync, serializeCsvRows, yieldForCsvBatch } from '../lib/csv.mjs';
 import { MAX_CSV_BYTES, MAX_CSV_ROWS, readWorkspaceCsv, sha256, writeWorkspaceUploadArtifacts } from '../lib/workspace.mjs';
-
-function csvCell(value) {
-  const text = String(value ?? '');
-  return /[",\r\n]/u.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
-}
 
 async function loadTable(filePath, workspaceRoot) {
   const file = await readWorkspaceCsv(filePath, workspaceRoot);
@@ -16,21 +11,40 @@ async function loadTable(filePath, workspaceRoot) {
   const headers = rows[0].map((cell) => String(cell).trim());
   if (headers.some((name) => !name) || new Set(headers).size !== headers.length) throw new Error('Source CSV headers must be non-empty and unique.');
   const dataRows = rows.slice(1);
-  if (dataRows.some((row) => row.length !== headers.length)) throw new Error('Source CSV has a data row with a different number of cells than its header.');
+  for (let index = 0; index < dataRows.length; index += 1) {
+    if (dataRows[index].length !== headers.length) throw new Error('Source CSV has a data row with a different number of cells than its header.');
+    const pendingYield = yieldForCsvBatch(index);
+    if (pendingYield) await pendingYield;
+  }
   return { file, bytes, headers, dataRows };
 }
 
-function selectedCells(table, column, skipStructuralTail) {
+async function selectedCells(table, column, skipStructuralTail) {
   const index = table.headers.indexOf(column);
   if (index < 0) throw new Error(`Measurement column "${column}" was not found in ${table.file.relativePath}.`);
-  const cells = table.dataRows.map((row) => row[index]);
+  const cells = [];
+  for (let rowIndex = 0; rowIndex < table.dataRows.length; rowIndex += 1) {
+    cells.push(table.dataRows[rowIndex][index]);
+    const pendingYield = yieldForCsvBatch(rowIndex);
+    if (pendingYield) await pendingYield;
+  }
   let end = cells.length;
+  let tailChecks = 0;
   if (skipStructuralTail) {
-    while (end > 0 && classifyCell(cells[end - 1]).kind === 'missing') end -= 1;
+    while (end > 0 && classifyCell(cells[end - 1]).kind === 'missing') {
+      end -= 1;
+      tailChecks += 1;
+      const pendingYield = yieldForCsvBatch(tailChecks - 1);
+      if (pendingYield) await pendingYield;
+    }
   }
   const kept = cells.slice(0, end);
-  if (kept.some((cell) => classifyCell(cell).kind === 'nonnumeric')) {
-    throw new Error(`Measurement column "${column}" contains non-numeric values. Correct them before normalization.`);
+  for (let rowIndex = 0; rowIndex < kept.length; rowIndex += 1) {
+    if (classifyCell(kept[rowIndex]).kind === 'nonnumeric') {
+      throw new Error(`Measurement column "${column}" contains non-numeric values. Correct them before normalization.`);
+    }
+    const pendingYield = yieldForCsvBatch(rowIndex);
+    if (pendingYield) await pendingYield;
   }
   return { cells: kept, structuralTailCount: cells.length - end };
 }
@@ -48,14 +62,22 @@ export async function normalizeIndependentCsv(args, { workspaceRoot } = {}) {
   const first = await loadTable(args.file_path, workspaceRoot);
   const second = args.input_mode === 'two_files' ? await loadTable(args.second_file_path, workspaceRoot) : first;
   if (args.input_mode === 'two_files' && first.file.absolutePath === second.file.absolutePath) throw new Error('The two group files must be distinct.');
-  const before = selectedCells(first, args.before_column, args.trailing_blanks_are_structural);
-  const after = selectedCells(second, args.after_column, args.trailing_blanks_are_structural);
+  const before = await selectedCells(first, args.before_column, args.trailing_blanks_are_structural);
+  const after = await selectedCells(second, args.after_column, args.trailing_blanks_are_structural);
   if (before.cells.length < 2 || after.cells.length < 2) throw new Error('Each group needs at least two observation rows after structural-tail handling.');
   const outputRows = [['group', 'value']];
-  for (const cell of before.cells) outputRows.push([args.before_group, cell]);
-  for (const cell of after.cells) outputRows.push([args.after_group, cell]);
+  for (let index = 0; index < before.cells.length; index += 1) {
+    outputRows.push([args.before_group, before.cells[index]]);
+    const pendingYield = yieldForCsvBatch(index);
+    if (pendingYield) await pendingYield;
+  }
+  for (let index = 0; index < after.cells.length; index += 1) {
+    outputRows.push([args.after_group, after.cells[index]]);
+    const pendingYield = yieldForCsvBatch(index);
+    if (pendingYield) await pendingYield;
+  }
   if (outputRows.length - 1 > MAX_CSV_ROWS) throw new Error('Normalized CSV exceeds the supported data-row limit.');
-  const normalized = Buffer.from(outputRows.map((row) => row.map(csvCell).join(',')).join('\n') + '\n', 'utf8');
+  const normalized = await serializeCsvRows(outputRows);
   if (normalized.length > MAX_CSV_BYTES) throw new Error('Normalized CSV exceeds the supported 25 MB limit.');
 
   const id = randomUUID();

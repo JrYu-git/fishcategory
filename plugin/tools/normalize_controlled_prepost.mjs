@@ -1,13 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
 import path from 'node:path';
-import { classifyCell, parseCsvAsync } from '../lib/csv.mjs';
+import { classifyCell, parseCsvAsync, serializeCsvRows, yieldForCsvBatch } from '../lib/csv.mjs';
 import { MAX_CSV_BYTES, MAX_CSV_ROWS, readWorkspaceCsv, sha256, writeWorkspaceUploadArtifacts } from '../lib/workspace.mjs';
-
-const csvCell = (value) => {
-  const text = String(value ?? '');
-  return /[",\r\n]/u.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
-};
 
 export async function normalizeControlledPrepost(args, { workspaceRoot } = {}) {
   const fields = ['file_path', 'unit_column', 'group_column', 'time_column', 'value_column', 'control_group', 'intervention_group', 'baseline_time', 'followup_time'];
@@ -40,10 +35,13 @@ export async function normalizeControlledPrepost(args, { workspaceRoot } = {}) {
     if (parsed.kind === 'nonnumeric') throw new Error(`Non-numeric outcome at data row ${i}; correct the source before converting.`);
     observations.set(key, parsed.kind === 'missing' ? null : parsed.value);
     unitsByGroup.get(group).add(unit);
+    const pendingYield = yieldForCsvBatch(i - 1);
+    if (pendingYield) await pendingYield;
   }
   const groupChanges = new Map([[args.control_group, []], [args.intervention_group, []]]);
   let incompleteUnits = 0;
   for (const group of [args.control_group, args.intervention_group]) {
+    let unitIndex = 0;
     for (const unit of unitsByGroup.get(group)) {
       const baseline = observations.get(group + '\u0000' + unit + '\u0000' + args.baseline_time);
       const followup = observations.get(group + '\u0000' + unit + '\u0000' + args.followup_time);
@@ -54,6 +52,9 @@ export async function normalizeControlledPrepost(args, { workspaceRoot } = {}) {
       } else {
         groupChanges.get(group).push(followup - baseline);
       }
+      const pendingYield = yieldForCsvBatch(unitIndex);
+      unitIndex += 1;
+      if (pendingYield) await pendingYield;
     }
   }
   if (groupChanges.get(args.control_group).length < 2 || groupChanges.get(args.intervention_group).length < 2) {
@@ -61,9 +62,15 @@ export async function normalizeControlledPrepost(args, { workspaceRoot } = {}) {
   }
   const outputRows = [['group', 'value']];
   for (const group of [args.control_group, args.intervention_group]) {
-    for (const change of groupChanges.get(group)) outputRows.push([group, change === null ? '' : change]);
+    let changeIndex = 0;
+    for (const change of groupChanges.get(group)) {
+      outputRows.push([group, change === null ? '' : change]);
+      const pendingYield = yieldForCsvBatch(changeIndex);
+      changeIndex += 1;
+      if (pendingYield) await pendingYield;
+    }
   }
-  const output = Buffer.from(outputRows.map((row) => row.map(csvCell).join(',')).join('\n') + '\n', 'utf8');
+  const output = await serializeCsvRows(outputRows);
   if (outputRows.length - 1 > MAX_CSV_ROWS || output.length > MAX_CSV_BYTES) throw new Error('Normalized change-score CSV exceeds a supported size limit.');
   const id = randomUUID();
   const outputName = 'did-changes-' + id + '.csv';

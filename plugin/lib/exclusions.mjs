@@ -1,6 +1,6 @@
 
 
-import { parseCsvAsync, isMissingValue } from './csv.mjs';
+import { parseCsvAsync, isMissingValue, yieldForCsvBatch } from './csv.mjs';
 import { readJsonArtifact, readJsonArtifactWithBytes, sha256, writeJsonArtifact } from './workspace.mjs';
 
 const LOG_FILE = 'exclusion-log.json';
@@ -35,6 +35,8 @@ export async function buildExclusionLog(csvText, { runId, fileSha256, design, be
         reason: design === 'paired' ? 'incomplete_pair' : 'missing_measurement',
       });
     }
+    const pendingYield = yieldForCsvBatch(index - 1);
+    if (pendingYield) await pendingYield;
   }
   return {
     schema_version: 1,
@@ -98,7 +100,8 @@ export async function readVerifiedExclusionLog(runDirectory, analysis) {
   const seen = new Set();
   let missingBefore = 0;
   let missingAfter = 0;
-  for (const record of log.records) {
+  for (let index = 0; index < log.records.length; index += 1) {
+    const record = log.records[index];
     if (!record || !Number.isSafeInteger(record.data_row_number) || record.data_row_number < 1 || record.data_row_number > log.row_count) {
       throw new Error('The exclusion log contains an invalid data-row number.');
     }
@@ -115,6 +118,8 @@ export async function readVerifiedExclusionLog(runDirectory, analysis) {
     if (record.reason !== expectedReason) throw new Error('The exclusion log contains an unsupported exclusion reason.');
     if (record.missing_columns.includes(analysis.before_column)) missingBefore += 1;
     if (record.missing_columns.includes(analysis.after_column)) missingAfter += 1;
+    const pendingYield = yieldForCsvBatch(index);
+    if (pendingYield) await pendingYield;
   }
   if (missingBefore !== analysis.missing_before || missingAfter !== analysis.missing_after) {
     throw new Error('The exclusion log missing-value counts do not match the analysis.');

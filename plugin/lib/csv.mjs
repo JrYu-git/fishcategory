@@ -8,6 +8,7 @@ const NUMERIC_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
 
 export const MAX_CSV_COLUMNS = 512;
 export const MAX_CSV_CELLS = 2_000_000;
+export const CSV_COOPERATIVE_BATCH_SIZE = 8192;
 
 function createCsvParser(text, {
   maxRows = 250_000,
@@ -126,6 +127,11 @@ function throwIfAborted(signal) {
   throw error;
 }
 
+export function yieldForCsvBatch(index, signal) {
+  if ((index + 1) % CSV_COOPERATIVE_BATCH_SIZE !== 0) return null;
+  return yieldEventLoop().then(() => throwIfAborted(signal));
+}
+
 export async function parseCsvAsync(text, {
   yieldEveryChars = 64 * 1024,
   signal,
@@ -158,4 +164,31 @@ export function classifyCell(rawValue) {
 
 export function isMissingValue(rawValue) {
   return classifyCell(rawValue).kind === 'missing';
+}
+
+export async function serializeCsvRows(rows, { signal } = {}) {
+  const encodedChunks = [];
+  let pendingRows = [];
+  let totalBytes = 0;
+  for (let index = 0; index < rows.length; index += 1) {
+    pendingRows.push(rows[index].map((value) => {
+      const text = String(value ?? '');
+      return /[",\r\n]/u.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
+    }).join(','));
+    if ((index + 1) % CSV_COOPERATIVE_BATCH_SIZE === 0) {
+      const chunk = Buffer.from(pendingRows.join('\n') + '\n', 'utf8');
+      encodedChunks.push(chunk);
+      totalBytes += chunk.length;
+      pendingRows = [];
+      await yieldEventLoop();
+      throwIfAborted(signal);
+    }
+  }
+  if (pendingRows.length > 0) {
+    const chunk = Buffer.from(pendingRows.join('\n') + '\n', 'utf8');
+    encodedChunks.push(chunk);
+    totalBytes += chunk.length;
+  }
+  throwIfAborted(signal);
+  return Buffer.concat(encodedChunks, totalBytes);
 }
