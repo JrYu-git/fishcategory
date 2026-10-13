@@ -1,6 +1,7 @@
 
 import {
   readJsonArtifactWithBytes,
+  readJsonArtifact,
   resolveRunDirectory,
   sha256,
   writeJsonArtifact,
