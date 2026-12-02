@@ -5,6 +5,16 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "bin": {
+    "fishcategory-mcp": "mcp/server.mjs"
+  },
+  "scripts": {
+    "mcp": "node mcp/server.mjs",
+    "test": "node mcp/smoke-test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "exports": "./plugin/index.mjs",
   "files": [
     "plugin/**",
@@ -21,6 +31,9 @@
     "evals/**",
     "requirements.txt",
     "README.md",
+    "LICENSE",
+    "VERSIONS.md",
+    "mcp/**",
     "scripts/check-contract-drift.mjs"
   ],
   "agnes": {

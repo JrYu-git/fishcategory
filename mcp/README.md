@@ -5,6 +5,17 @@
 
 零 npm 依赖，只用 Node 标准库实现 JSON-RPC over stdio。
 
+## 便捷启动
+
+仓库根目录已经配好命令，克隆后直接：
+
+`ash
+npm run mcp        # 启动服务（需先设置 FISHCATEGORY_ROOT）
+npm test           # 跑 28 项端到端断言
+`
+
+下面是不用 npm 的原始接法。
+
 ## 快速接入
 
 ### Claude Desktop
@@ -86,6 +97,24 @@ profile_data
 `run_stats` 只读取已落盘的请求，**不会**读取未确认的阈值——这是该项目的核心约束：
 阈值必须在看到结果之前写死。
 
+## 资源（resources）
+
+服务把每次运行的产物以只读资源暴露，客户端可以直接浏览，不必反复调工具：
+
+```
+fishcategory://runs/<run_id>/input-summary.json
+fishcategory://runs/<run_id>/data-profile.json
+fishcategory://runs/<run_id>/analysis-request.json
+fishcategory://runs/<run_id>/analysis.json
+fishcategory://runs/<run_id>/verdict.json
+fishcategory://runs/<run_id>/exclusion-log.json
+fishcategory://runs/<run_id>/input-snapshot.json
+```
+
+- `resources/list` 按运行时间倒序列出最近的产物（最多 50 次运行）
+- `resources/read` 读取单个产物，返回 JSON 文本
+- `resources/templates/list` 提供 URI 模板，便于客户端自行拼地址
+- 只暴露固定白名单里的 7 个文件名；run_id 必须是合法 UUID，越界或伪造的 URI 一律拒绝
 ## 安全边界
 
 - 所有路径都必须在 `FISHCATEGORY_ROOT` 内，越界（如 `../../etc/passwd`）会被拒绝
@@ -99,7 +128,7 @@ profile_data
 node mcp/smoke-test.mjs
 ```
 
-会完整跑一遍握手 → 工具清单 → 四步分析链路 → 越界拦截，共 15 项断言。
+会完整跑一遍启动守卫 → 握手 → 工具清单 → 四步分析链路 → 资源读取 → 越界拦截，共 28 项断言。
 
 ## 启动守卫
 

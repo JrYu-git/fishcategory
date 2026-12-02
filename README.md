@@ -1,5 +1,7 @@
 # fishcategory
 
+[![CI](https://github.com/JrYu-git/fishcategory/actions/workflows/ci.yml/badge.svg)](https://github.com/JrYu-git/fishcategory/actions/workflows/ci.yml)
+
 实验数据裁决工具——基于 Agnes Harness 平台与 Agnes flash3.0 模型，用于分析变量改变前后实验数据是否改善，并给出优化建议。
 
 本仓库收录该项目从 `v0.1.0` 到 `v0.9.22` 共 34 个版本的完整开发史。项目最初名为 **evidence-arbiter**，`v0.3.0` 起更名为 research-evidence-agent。版本索引见 [VERSIONS.md](VERSIONS.md)。

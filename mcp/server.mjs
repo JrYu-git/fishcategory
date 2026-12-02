@@ -30,6 +30,7 @@ import {
   createLineReader,
 } from './protocol.mjs';
 import { listTools, callTool, TOOL_NAMES } from './adapters.mjs';
+import { listResources, readResource, RESOURCE_TEMPLATE } from './resources.mjs';
 
 const DEBUG = process.env.FISHCATEGORY_MCP_DEBUG === '1';
 
@@ -118,7 +119,11 @@ const HANDLERS = {
     log('initialize from', params && params.clientInfo ? params.clientInfo.name : 'unknown', 'requested', requested, '->', agreed);
     return {
       protocolVersion: agreed,
-      capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
+      capabilities: {
+        tools: { listChanged: false },
+        prompts: { listChanged: false },
+        resources: { listChanged: false, subscribe: false },
+      },
       serverInfo: { ...SERVER_INFO, instructions: SERVER_INSTRUCTIONS },
     };
   },
@@ -161,6 +166,21 @@ const HANDLERS = {
       description: SKILL.description || 'Evidence adjudication workflow',
       messages: [{ role: 'user', content: { type: 'text', text: SKILL.body } }],
     };
+  },
+
+  async 'resources/list'() {
+    return { resources: await listResources(WORKSPACE_ROOT) };
+  },
+
+  'resources/templates/list'() {
+    return { resourceTemplates: [RESOURCE_TEMPLATE] };
+  },
+
+  async 'resources/read'(params) {
+    const uri = params && params.uri;
+    if (!uri) throw Object.assign(new Error('resources/read requires a uri'), { rpcCode: RPC.INVALID_PARAMS });
+    const content = await readResource(uri, WORKSPACE_ROOT);
+    return { contents: [content] };
   },
 };
 

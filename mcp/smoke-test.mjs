@@ -149,6 +149,7 @@ async function main() {
     });
     check('initialize 返回 protocolVersion', init.result?.protocolVersion === '2024-11-05', init.result?.protocolVersion);
     check('initialize 声明 tools 能力', Boolean(init.result?.capabilities?.tools));
+    check('initialize 声明 resources 能力', Boolean(init.result?.capabilities?.resources));
     const instructions = init.result?.serverInfo?.instructions ?? '';
     check('serverInfo 携带工作流指令', instructions.includes('profile_data') && instructions.includes('save_verdict'));
     client.notify('notifications/initialized');
@@ -248,7 +249,29 @@ async function main() {
     const workEntries = await readdir(path.join(workspace, 'work')).catch(() => []);
     check('产物落在 work/ 目录', workEntries.length > 0, `${workEntries.length} 个 run 目录`);
 
-    process.stdout.write('\n3. 安全边界\n');
+    process.stdout.write('\n3. 资源读取\n');
+    const resList = await client.request('resources/list');
+    const resources = resList.result?.resources ?? [];
+    check('resources/list 列出产物', resources.length >= 4, `${resources.length} 个资源`);
+    const verdictUri = resources.find((item) => item.uri.endsWith('/verdict.json'))?.uri;
+    check('资源列表包含 verdict.json', Boolean(verdictUri), verdictUri || '');
+    if (verdictUri) {
+      const read = await client.request('resources/read', { uri: verdictUri });
+      const text = read.result?.contents?.[0]?.text ?? '';
+      check('resources/read 返回裁决内容', text.includes('meaningful_improvement_supported'));
+    }
+    const templates = await client.request('resources/templates/list');
+    check('提供 URI 模板', (templates.result?.resourceTemplates ?? []).length === 1);
+    const traversal = await client.request('resources/read', {
+      uri: 'fishcategory://runs/../../etc/passwd',
+    });
+    check('越界资源 URI 被拒绝', Boolean(traversal.error), traversal.error?.message?.slice(0, 80) || '');
+    const notFound = await client.request('resources/read', {
+      uri: 'fishcategory://runs/00000000-0000-0000-0000-000000000000/verdict.json',
+    });
+    check('不存在的产物返回错误', Boolean(notFound.error), notFound.error?.message?.slice(0, 80) || '');
+
+    process.stdout.write('\n4. 安全边界\n');
     const escaped = await client.request('tools/call', {
       name: 'profile_data',
       arguments: {
