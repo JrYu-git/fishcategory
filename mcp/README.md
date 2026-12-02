@@ -118,6 +118,9 @@ fishcategory://runs/<run_id>/input-snapshot.json
 ## 安全边界
 
 - 所有路径都必须在 `FISHCATEGORY_ROOT` 内，越界（如 `../../etc/passwd`）会被拒绝
+- 资源读取会先 `realpath` 再校验：符号链接与目录联接都不能把读取带出运行目录
+- 单帧上限 8 MB，超出的请求直接拒绝，不会无限占用内存
+- 客户端断开连接（EPIPE）时安静退出，不打印堆栈
 - 只写 `work/run-<uuid>/` 下的产物，不提供任意文件写入
 - stdio 单进程，不监听端口，不发起网络请求
 - stdout 只用于协议帧，诊断信息一律走 stderr
@@ -128,7 +131,7 @@ fishcategory://runs/<run_id>/input-snapshot.json
 node mcp/smoke-test.mjs
 ```
 
-会完整跑一遍启动守卫 → 握手 → 工具清单 → 四步分析链路 → 资源读取 → 越界拦截，共 28 项断言。
+会完整跑一遍启动守卫 → 握手 → 工具清单 → 四步分析链路 → 资源读取 → 越界拦截，共 31 项断言。
 
 ## 启动守卫
 

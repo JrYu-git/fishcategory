@@ -15,7 +15,7 @@
  * stdout is reserved for protocol frames; all diagnostics go to stderr.
  */
 
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -59,21 +59,29 @@ function requireWorkspaceRoot() {
     );
   }
   const resolved = path.resolve(configured);
+  let canonical;
   let stats;
   try {
-    stats = statSync(resolved);
+    canonical = realpathSync(resolved);
+    stats = statSync(canonical);
   } catch {
     fail(`FISHCATEGORY_ROOT does not exist: ${resolved}`);
   }
-  if (!stats.isDirectory()) fail(`FISHCATEGORY_ROOT is not a directory: ${resolved}`);
-  return resolved;
+  if (!stats.isDirectory()) fail(`FISHCATEGORY_ROOT is not a directory: ${canonical}`);
+  return canonical;
 }
 
 const WORKSPACE_ROOT = requireWorkspaceRoot();
 process.env.FISHCATEGORY_ROOT = WORKSPACE_ROOT;
 
 function send(payload) {
-  process.stdout.write(`${JSON.stringify(payload)}\n`);
+  try {
+    process.stdout.write(`${JSON.stringify(payload)}\n`);
+  } catch (err) {
+    // The client closed the pipe; there is nobody left to talk to.
+    if (err && err.code === 'EPIPE') process.exit(0);
+    throw err;
+  }
 }
 
 /** Minimal YAML front-matter reader for SKILL.md (name/description only). */
@@ -212,24 +220,37 @@ async function dispatch(message) {
   }
 }
 
-const reader = createLineReader((line) => {
-  let message;
-  try {
-    message = JSON.parse(line);
-  } catch {
-    send(error(null, RPC.PARSE_ERROR, 'Parse error'));
-    return;
-  }
+const reader = createLineReader(
+  (line) => {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      send(error(null, RPC.PARSE_ERROR, 'Parse error'));
+      return;
+    }
 
-  if (Array.isArray(message)) {
-    // Batched requests are not part of MCP stdio, but reject them clearly.
-    send(error(null, RPC.INVALID_REQUEST, 'Batch requests are not supported'));
-    return;
-  }
+    if (Array.isArray(message)) {
+      // Batched requests are not part of MCP stdio, but reject them clearly.
+      send(error(null, RPC.INVALID_REQUEST, 'Batch requests are not supported'));
+      return;
+    }
 
-  dispatch(message).then((response) => {
-    if (response) send(response);
-  });
+    dispatch(message).then((response) => {
+      if (response) send(response);
+    });
+  },
+  {
+    onOverflow: () => {
+      log('oversized frame dropped');
+      send(error(null, RPC.INVALID_REQUEST, 'Request frame too large'));
+    },
+  },
+);
+
+process.stdout.on('error', (err) => {
+  if (err && err.code === 'EPIPE') process.exit(0);
+  fail(`stdout error: ${err && err.message}`);
 });
 
 process.stdin.setEncoding('utf8');

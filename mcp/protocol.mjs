@@ -52,11 +52,24 @@ export function isNotification(message) {
 }
 
 /**
+ * Largest single frame accepted from a client. A well-formed tools/call is far
+ * smaller; the cap only exists so a broken or hostile client cannot grow the
+ * read buffer without bound.
+ */
+export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+
+/**
  * Split a stdout byte stream into complete JSON-RPC frames.
  * MCP stdio frames are single-line JSON objects.
+ *
+ * @param {(line: string) => void} onMessage
+ * @param {{ onOverflow?: () => void, maxBytes?: number }} [options]
  */
-export function createLineReader(onMessage) {
+export function createLineReader(onMessage, options = {}) {
+  const maxBytes = options.maxBytes ?? MAX_FRAME_BYTES;
+  const onOverflow = options.onOverflow ?? (() => {});
   let buffer = '';
+  let skipping = false;
   return {
     push(chunk) {
       buffer += chunk;
@@ -64,13 +77,26 @@ export function createLineReader(onMessage) {
       while ((index = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, index).trim();
         buffer = buffer.slice(index + 1);
+        if (skipping) {
+          skipping = false;
+          continue;
+        }
         if (line) onMessage(line);
+      }
+      if (!skipping && buffer.length > maxBytes) {
+        // Drop the oversized fragment and ignore the rest of that line.
+        buffer = '';
+        skipping = true;
+        onOverflow();
       }
     },
     flush() {
-      const line = buffer.trim();
-      if (line) onMessage(line);
+      if (!skipping) {
+        const line = buffer.trim();
+        if (line) onMessage(line);
+      }
       buffer = '';
+      skipping = false;
     },
   };
 }

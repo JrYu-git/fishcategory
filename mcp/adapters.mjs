@@ -57,8 +57,17 @@ function stripSymbols(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-export function resolveRoot(explicitRoot) {
-  return resolveWorkspaceRoot(explicitRoot ?? process.env.FISHCATEGORY_ROOT ?? process.cwd());
+export async function resolveRoot(explicitRoot) {
+  try {
+    return await resolveWorkspaceRoot(explicitRoot ?? process.env.FISHCATEGORY_ROOT ?? process.cwd());
+  } catch {
+    throw Object.assign(
+      new Error(
+        'The workspace root could not be resolved. Set FISHCATEGORY_ROOT to an existing absolute directory.',
+      ),
+      { code: 'WORKSPACE_ROOT' },
+    );
+  }
 }
 
 /**

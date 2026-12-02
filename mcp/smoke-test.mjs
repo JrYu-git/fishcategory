@@ -10,10 +10,11 @@
  * Exit code 0 means every assertion passed.
  */
 
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, cp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, cp, readdir, rm, writeFile, symlink, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { promisify } from 'node:util';
 import path from 'node:path';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -21,11 +22,17 @@ const REPO = path.resolve(HERE, '..');
 const SERVER = path.join(HERE, 'server.mjs');
 const PYTHON = process.env.RESEARCH_EVIDENCE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const STATS_SCRIPT = path.join(REPO, 'scripts', 'run_stats_portable.py');
+const execFileAsync = promisify(execFile);
 
 const results = [];
 function check(name, ok, detail = '') {
   results.push({ name, ok, detail });
   process.stdout.write(`  [${ok ? 'PASS' : 'FAIL'}] ${name}${detail ? ` — ${detail}` : ''}\n`);
+}
+
+function skip(name, reason) {
+  results.push({ name, ok: true, detail: `SKIP: ${reason}` });
+  process.stdout.write(`  [SKIP] ${name} — ${reason}\n`);
 }
 
 class Client {
@@ -125,8 +132,40 @@ async function checkStartupGuard() {
   check('拒绝时给出配置提示', /FISHCATEGORY_ROOT/.test(child.stderr));
 }
 
+/** A single oversized frame must be rejected instead of buffered forever. */
+async function checkOversizedFrame() {
+  process.stdout.write('\n0b. 资源限制\n');
+  const workspace = await mkdtemp(path.join(tmpdir(), 'fishcategory-oversize-'));
+  const child = startServer({ FISHCATEGORY_ROOT: workspace });
+  let out = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    out += chunk;
+  });
+  child.stdin.write(`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":"${'a'.repeat(9 * 1024 * 1024)}"}}\n`);
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline && !out.includes('\n')) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  let message = null;
+  try {
+    message = JSON.parse(out.split('\n').filter(Boolean)[0]);
+  } catch {
+    message = null;
+  }
+  check(
+    '超大帧被拒绝',
+    Boolean(message && message.error) && /too large/i.test(message.error.message),
+    message?.error?.message || '无响应',
+  );
+  child.stdin.end();
+  child.kill();
+  await rm(workspace, { recursive: true, force: true }).catch(() => {});
+}
+
 async function main() {
   await checkStartupGuard();
+  await checkOversizedFrame();
 
   const workspace = await mkdtemp(path.join(tmpdir(), 'fishcategory-mcp-'));
   await cp(path.join(REPO, 'examples'), path.join(workspace, 'examples'), { recursive: true });
@@ -270,6 +309,62 @@ async function main() {
       uri: 'fishcategory://runs/00000000-0000-0000-0000-000000000000/verdict.json',
     });
     check('不存在的产物返回错误', Boolean(notFound.error), notFound.error?.message?.slice(0, 80) || '');
+
+    // A symlinked artifact must not be followed outside the run directory.
+    const outsideSecret = path.join(workspace, '..', `secret-${Date.now()}.json`);
+    await writeFile(outsideSecret, '{"leak":"should-not-be-readable"}', 'utf8');
+    const linkPath = path.join(workspace, 'work', `run-${runId}`, 'exclusion-log.json');
+    let linked = false;
+    try {
+      await symlink(outsideSecret, linkPath);
+      linked = true;
+    } catch {
+      linked = false;
+    }
+    if (linked) {
+      const followed = await client.request('resources/read', {
+        uri: `fishcategory://runs/${runId}/exclusion-log.json`,
+      });
+      const leaked = JSON.stringify(followed).includes('should-not-be-readable');
+      check('符号链接不被跟随', Boolean(followed.error) && !leaked, followed.error?.message?.slice(0, 80) || '');
+      await rm(linkPath, { force: true }).catch(() => {});
+    } else {
+      skip('符号链接不被跟随', '当前环境无创建符号链接权限');
+    }
+    await rm(outsideSecret, { force: true }).catch(() => {});
+
+    // A directory junction/symlink standing in for a run directory must also be refused.
+    const fakeRunId = '11111111-1111-4111-8111-111111111111';
+    const outsideDir = path.join(workspace, '..', `outside-run-${Date.now()}`);
+    await mkdir(outsideDir, { recursive: true });
+    await writeFile(path.join(outsideDir, 'verdict.json'), '{"leak":"junction"}', 'utf8');
+    const junctionPath = path.join(workspace, 'work', `run-${fakeRunId}`);
+    let junctionOk = false;
+    try {
+      if (process.platform === 'win32') {
+        await execFileAsync('cmd', ['/c', 'mklink', '/J', junctionPath, outsideDir]);
+      } else {
+        await symlink(outsideDir, junctionPath, 'dir');
+      }
+      junctionOk = true;
+    } catch {
+      junctionOk = false;
+    }
+    if (junctionOk) {
+      const viaJunction = await client.request('resources/read', {
+        uri: `fishcategory://runs/${fakeRunId}/verdict.json`,
+      });
+      const leakedViaJunction = JSON.stringify(viaJunction).includes('junction');
+      check('目录联接不被跟随', Boolean(viaJunction.error) && !leakedViaJunction, viaJunction.error?.message?.slice(0, 80) || '');
+      if (process.platform === 'win32') {
+        await execFileAsync('cmd', ['/c', 'rmdir', junctionPath]).catch(() => {});
+      } else {
+        await rm(junctionPath, { force: true }).catch(() => {});
+      }
+    } else {
+      skip('目录联接不被跟随', '当前环境无法创建目录联接');
+    }
+    await rm(outsideDir, { recursive: true, force: true }).catch(() => {});
 
     process.stdout.write('\n4. 安全边界\n');
     const escaped = await client.request('tools/call', {

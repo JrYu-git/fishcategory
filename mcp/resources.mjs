@@ -6,7 +6,7 @@
  * checked to stay inside the run directory.
  */
 
-import { readdir, stat, readFile } from 'node:fs/promises';
+import { readdir, stat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { RUN_ID_PATTERN, pathIsWithin } from '../plugin/lib/workspace.mjs';
 
@@ -115,16 +115,37 @@ export async function listResources(workspaceRoot) {
 export async function readResource(uri, workspaceRoot) {
   const { runId, artifact } = parseUri(uri);
   const runDir = path.join(workspaceRoot, 'work', `run-${runId}`);
-  if (!pathIsWithin(workspaceRoot, runDir)) {
-    throw Object.assign(new Error('Resource path escapes the workspace'), { code: 'BAD_URI' });
-  }
   const target = path.join(runDir, artifact);
-  if (!pathIsWithin(runDir, target) || path.basename(target) !== artifact) {
+
+  // First gate: the requested path must be structurally inside the run directory.
+  if (!pathIsWithin(workspaceRoot, runDir) || !pathIsWithin(runDir, target) || path.basename(target) !== artifact) {
     throw Object.assign(new Error('Resource path escapes the run directory'), { code: 'BAD_URI' });
   }
+
+  // Second gate: resolve symlinks and re-check. path.relative does not follow
+  // links, so a symlinked artifact could otherwise point outside the workspace.
+  let canonicalRun;
+  let canonicalTarget;
+  let canonicalRoot;
+  try {
+    canonicalRoot = await realpath(workspaceRoot);
+    canonicalRun = await realpath(runDir);
+    canonicalTarget = await realpath(target);
+  } catch {
+    throw Object.assign(new Error(`Artifact not found: ${uri}`), { code: 'NOT_FOUND' });
+  }
+  if (
+    !pathIsWithin(canonicalRoot, canonicalRun) ||
+    path.relative(runDir, canonicalRun) !== '' ||
+    !pathIsWithin(canonicalRun, canonicalTarget) ||
+    path.relative(target, canonicalTarget) !== ''
+  ) {
+    throw Object.assign(new Error('Resource path escapes the run directory'), { code: 'BAD_URI' });
+  }
+
   let text;
   try {
-    text = await readFile(target, 'utf8');
+    text = await readFile(canonicalTarget, 'utf8');
   } catch {
     throw Object.assign(new Error(`Artifact not found: ${uri}`), { code: 'NOT_FOUND' });
   }
