@@ -13,7 +13,7 @@ export const PROTOCOL_VERSION = '2024-11-05';
  */
 export const SUPPORTED_PROTOCOLS = Object.freeze(['2024-11-05', '2025-03-26', '2025-06-18']);
 
-export const SERVER_INFO = { name: 'fishcategory-mcp', version: '0.9.22' };
+export const SERVER_INFO = { name: 'fishcategory-mcp', version: '0.10.0' };
 
 /**
  * Sent as serverInfo.instructions. Clients surface this to the model before the
