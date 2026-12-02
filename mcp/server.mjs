@@ -7,19 +7,22 @@
  * Continue, Zed, Codex CLI and others.
  *
  * Configuration (environment variables):
- *   FISHCATEGORY_ROOT                  workspace root for every CSV and artifact
- *   RESEARCH_EVIDENCE_PYTHON           Python interpreter for run_stats
- *   RESEARCH_EVIDENCE_STATS_SCRIPT     statistical runner to execute
- *   FISHCATEGORY_MCP_DEBUG=1           verbose diagnostics on stderr
+ *   FISHCATEGORY_ROOT                  REQUIRED. Workspace root for every CSV and artifact.
+ *   RESEARCH_EVIDENCE_PYTHON           Python interpreter for run_stats.
+ *   RESEARCH_EVIDENCE_STATS_SCRIPT     Statistical runner to execute.
+ *   FISHCATEGORY_MCP_DEBUG=1           Verbose diagnostics on stderr.
  *
  * stdout is reserved for protocol frames; all diagnostics go to stderr.
  */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   PROTOCOL_VERSION,
+  SUPPORTED_PROTOCOLS,
   SERVER_INFO,
+  SERVER_INSTRUCTIONS,
   RPC,
   result,
   error,
@@ -33,6 +36,40 @@ const DEBUG = process.env.FISHCATEGORY_MCP_DEBUG === '1';
 function log(...parts) {
   if (DEBUG) process.stderr.write(`[fishcategory-mcp] ${parts.join(' ')}\n`);
 }
+
+function fail(message) {
+  process.stderr.write(`[fishcategory-mcp] ${message}\n`);
+  process.exit(1);
+}
+
+/**
+ * The workspace root is mandatory on purpose. MCP clients start child processes
+ * from unpredictable working directories; defaulting to process.cwd() would
+ * silently create work/ directories next to system files and let tool calls read
+ * files outside any intended project.
+ */
+function requireWorkspaceRoot() {
+  const configured = process.env.FISHCATEGORY_ROOT;
+  if (!configured || !configured.trim()) {
+    fail(
+      'FISHCATEGORY_ROOT is not set. Point it at the project workspace that holds your CSV files, e.g.\n' +
+        '  "env": { "FISHCATEGORY_ROOT": "/path/to/project" }\n' +
+        'Refusing to start with an implicit working directory.',
+    );
+  }
+  const resolved = path.resolve(configured);
+  let stats;
+  try {
+    stats = statSync(resolved);
+  } catch {
+    fail(`FISHCATEGORY_ROOT does not exist: ${resolved}`);
+  }
+  if (!stats.isDirectory()) fail(`FISHCATEGORY_ROOT is not a directory: ${resolved}`);
+  return resolved;
+}
+
+const WORKSPACE_ROOT = requireWorkspaceRoot();
+process.env.FISHCATEGORY_ROOT = WORKSPACE_ROOT;
 
 function send(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
@@ -58,8 +95,8 @@ function readSkillDefinition(markdown) {
 
 function loadSkill() {
   try {
-    const path = fileURLToPath(new URL('../skills/evidence-adjudication/SKILL.md', import.meta.url));
-    return readSkillDefinition(readFileSync(path, 'utf8'));
+    const skillPath = fileURLToPath(new URL('../skills/evidence-adjudication/SKILL.md', import.meta.url));
+    return readSkillDefinition(readFileSync(skillPath, 'utf8'));
   } catch (err) {
     log('skill load failed:', err.message);
     return { name: 'evidence-adjudication', description: '', body: '' };
@@ -68,14 +105,21 @@ function loadSkill() {
 
 const SKILL = loadSkill();
 
+/** Echo the client's version when we speak it; otherwise advertise our baseline. */
+function negotiateProtocol(requested) {
+  if (requested && SUPPORTED_PROTOCOLS.includes(requested)) return requested;
+  return PROTOCOL_VERSION;
+}
+
 const HANDLERS = {
   initialize(params) {
     const requested = params && params.protocolVersion;
-    log('initialize from', params && params.clientInfo ? params.clientInfo.name : 'unknown', 'requested', requested);
+    const agreed = negotiateProtocol(requested);
+    log('initialize from', params && params.clientInfo ? params.clientInfo.name : 'unknown', 'requested', requested, '->', agreed);
     return {
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: agreed,
       capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
-      serverInfo: SERVER_INFO,
+      serverInfo: { ...SERVER_INFO, instructions: SERVER_INSTRUCTIONS },
     };
   },
 
@@ -90,10 +134,8 @@ const HANDLERS = {
   async 'tools/call'(params) {
     const name = params && params.name;
     if (!name) throw Object.assign(new Error('tools/call requires a tool name'), { rpcCode: RPC.INVALID_PARAMS });
-    const outcome = await callTool(name, params.arguments, {});
-    const payload = {
-      content: [{ type: 'text', text: outcome.text }],
-    };
+    const outcome = await callTool(name, params.arguments, { workspaceRoot: WORKSPACE_ROOT });
+    const payload = { content: [{ type: 'text', text: outcome.text }] };
     if (outcome.isError) payload.isError = true;
     return payload;
   },
@@ -182,4 +224,4 @@ process.on('uncaughtException', (err) => {
   process.exit(1);
 });
 
-log('ready', `tools=${TOOL_NAMES.length}`, `root=${process.env.FISHCATEGORY_ROOT || process.cwd()}`);
+log('ready', `tools=${TOOL_NAMES.length}`, `root=${WORKSPACE_ROOT}`);

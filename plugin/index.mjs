@@ -591,6 +591,21 @@ const UPLOAD_SERVICE_SCHEMA = {
     additionalProperties: false,
   },
 };
+/**
+ * Single source of truth for tool descriptions.
+ * Both the Agnes Harness adapter below and the MCP adapter in mcp/ read this map,
+ * so a wording change never drifts between the two.
+ */
+export const TOOL_DESCRIPTIONS = {
+  profile_data: 'Create a data-quality profile for a CSV inside the active workspace. Supports paired/wide data and long independent groups. For 3–8 groups, list every exact label in group_labels and use before_column/after_column for the reference and scientific primary comparison. Prefer a workspace-relative path; a successful result returns the run_id required by later tools.',
+  normalize_independent_csv: 'Convert a wide two-group CSV or two separate group CSV files into an auditable long-layout CSV. Preserves interior missing cells, records both source hashes, and treats trailing blanks as structural only with explicit user confirmation. Pass the returned mapping to profile_data.',
+  normalize_controlled_prepost: 'Convert a four-cell long-format two-group/two-time continuous study into one change score per experimental unit. Validates unique unit/group/time keys, preserves missing change scores, and records the source hash, exact transformation, and causal assumptions. The resulting independent comparison estimates the difference in mean changes; it does not prove causation.',
+  list_recent_runs: 'Recover run IDs from saved analysis artifacts in the active workspace when a previous tool result was lost. Returns paginated summaries (default 10, max 100 per page), a total count, and a next offset; it does not read CSV contents.',
+  save_analysis_request: 'Record the user-confirmed outcome, practical threshold, missing-case policy, study suitability checks, group labels, and test alpha. CSV archival is opt-in and requires explicit user consent. Call only with the exact UUID returned by a successful profile_data result.',
+  run_stats: 'Run a design-appropriate analysis: paired/Welch t-test, multi-group Welch ANOVA, or (for two independent groups with 0/1 coding only) Fisher exact test with a Newcombe-Wilson risk-difference interval. Produces aggregate-only chart summaries from the unchanged profiled CSV. Sensitivity p-values do not replace the estimate-interval threshold analysis. Call only with the exact UUID returned by a successful profile_data result.',
+  save_verdict: 'Save a structured evidence verdict; the tool checks the recorded confidence interval against the recorded practical threshold. Call only with the exact UUID returned by a successful profile_data result.',
+};
+
 export const researchEvidenceAgent = {
   inject: ['extension', 'skills'],
   apply(ctx) {
@@ -602,7 +617,7 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'profile_data',
-      description: 'Create a data-quality profile for a CSV inside the active workspace. Supports paired/wide data and long independent groups. For 3–8 groups, list every exact label in group_labels and use before_column/after_column for the reference and scientific primary comparison. Prefer a workspace-relative path; a successful result returns the run_id required by later tools.',
+      description: TOOL_DESCRIPTIONS.profile_data,
       parameters: profileParameters,
       meta: toolMeta('never'),
       async execute(args) {
@@ -612,7 +627,7 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'normalize_independent_csv',
-      description: 'Convert a wide two-group CSV or two separate group CSV files into an auditable long-layout CSV. Preserves interior missing cells, records both source hashes, and treats trailing blanks as structural only with explicit user confirmation. Pass the returned mapping to profile_data.',
+      description: TOOL_DESCRIPTIONS.normalize_independent_csv,
       parameters: normalizeParameters,
       meta: toolMeta('never'),
       async execute(args) {
@@ -622,7 +637,7 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'normalize_controlled_prepost',
-      description: 'Convert a four-cell long-format two-group/two-time continuous study into one change score per experimental unit. Validates unique unit/group/time keys, preserves missing change scores, and records the source hash, exact transformation, and causal assumptions. The resulting independent comparison estimates the difference in mean changes; it does not prove causation.',
+      description: TOOL_DESCRIPTIONS.normalize_controlled_prepost,
       parameters: controlledPrepostParameters,
       meta: toolMeta('never'),
       async execute(args) {
@@ -632,7 +647,7 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'list_recent_runs',
-      description: 'Recover run IDs from saved analysis artifacts in the active workspace when a previous tool result was lost. Returns paginated summaries (default 10, max 100 per page), a total count, and a next offset; it does not read CSV contents.',
+      description: TOOL_DESCRIPTIONS.list_recent_runs,
       parameters: recentRunsParameters,
       meta: toolMeta('never'),
       async execute(args) {
@@ -642,7 +657,7 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'save_analysis_request',
-      description: 'Record the user-confirmed outcome, practical threshold, missing-case policy, study suitability checks, group labels, and test alpha. CSV archival is opt-in and requires explicit user consent. Call only with the exact UUID returned by a successful profile_data result.',
+      description: TOOL_DESCRIPTIONS.save_analysis_request,
       parameters: analysisRequestParameters,
       meta: toolMeta('idempotent'),
       async execute(args) {
@@ -652,7 +667,7 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'run_stats',
-      description: 'Run a design-appropriate analysis: paired/Welch t-test, multi-group Welch ANOVA, or (for two independent groups with 0/1 coding only) Fisher exact test with a Newcombe-Wilson risk-difference interval. Produces aggregate-only chart summaries from the unchanged profiled CSV. Sensitivity p-values do not replace the estimate-interval threshold analysis. Call only with the exact UUID returned by a successful profile_data result.',
+      description: TOOL_DESCRIPTIONS.run_stats,
       parameters: runParameters,
       meta: toolMeta('idempotent'),
       async execute(args) {
@@ -662,7 +677,7 @@ export const researchEvidenceAgent = {
 
     agnes.registerTool({
       name: 'save_verdict',
-      description: 'Save a structured evidence verdict; the tool checks the recorded confidence interval against the recorded practical threshold. Call only with the exact UUID returned by a successful profile_data result.',
+      description: TOOL_DESCRIPTIONS.save_verdict,
       parameters: verdictParameters,
       meta: toolMeta('idempotent'),
       async execute(args) {

@@ -1,12 +1,33 @@
 /**
- * MCP stdio transport primitives.
+ * MCP stdio transport primitives and server metadata.
  *
  * The transport is newline-delimited JSON-RPC 2.0 over stdin/stdout.
  * stdout carries protocol messages only; diagnostics go to stderr.
  */
 
 export const PROTOCOL_VERSION = '2024-11-05';
+
+/**
+ * Versions this server can speak. The tool surface is identical across them and
+ * every result is plain text content, so no version-specific branch is needed.
+ */
+export const SUPPORTED_PROTOCOLS = Object.freeze(['2024-11-05', '2025-03-26', '2025-06-18']);
+
 export const SERVER_INFO = { name: 'fishcategory-mcp', version: '0.9.22' };
+
+/**
+ * Sent as serverInfo.instructions. Clients surface this to the model before the
+ * first tool call, which keeps the mandatory ordering and the no-post-hoc-
+ * thresholds rule visible without the user having to restate it.
+ */
+export const SERVER_INSTRUCTIONS = [
+  'Evidence adjudication for before/after research data.',
+  'Required order: profile_data -> save_analysis_request -> run_stats -> save_verdict.',
+  'Every step after profiling needs the run_id returned by profile_data; never invent one (list_recent_runs recovers a lost one).',
+  'Record the practical threshold in save_analysis_request BEFORE running statistics. The tools refuse to revise it afterwards.',
+  'Interpret results through the confidence interval versus the recorded threshold; a p-value alone is not a verdict.',
+  'All file paths are relative to the configured workspace root; paths outside it are rejected.',
+].join(' ');
 
 export const RPC = Object.freeze({
   PARSE_ERROR: -32700,

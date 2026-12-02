@@ -44,7 +44,7 @@ claude mcp add fishcategory -- node /path/to/fishcategory/mcp/server.mjs
     "fishcategory": {
       "command": "node",
       "args": ["mcp/server.mjs"],
-      "env": { "FISHCATEGORY_ROOT": "." }
+      "env": { "FISHCATEGORY_ROOT": "/path/to/fishcategory" }
     }
   }
 }
@@ -54,7 +54,7 @@ claude mcp add fishcategory -- node /path/to/fishcategory/mcp/server.mjs
 
 | 变量 | 作用 | 默认 |
 |---|---|---|
-| `FISHCATEGORY_ROOT` | 工作区根目录；所有 CSV 与 `work/` 产物都被限制在此目录内 | 当前工作目录 |
+| `FISHCATEGORY_ROOT` | **必填**。工作区根目录；所有 CSV 与 `work/` 产物都被限制在此目录内 | 无默认值，未设置则拒绝启动 |
 | `RESEARCH_EVIDENCE_PYTHON` | Python 解释器 | Windows `python`，其他 `python3` |
 | `RESEARCH_EVIDENCE_STATS_SCRIPT` | 统计脚本路径 | `scripts/run_stats.py`（需要 numpy/scipy）。想零依赖请指向 `scripts/run_stats_portable.py` |
 | `FISHCATEGORY_MCP_DEBUG` | 设为 `1` 时把诊断信息打到 stderr | 关闭 |
@@ -101,6 +101,27 @@ node mcp/smoke-test.mjs
 
 会完整跑一遍握手 → 工具清单 → 四步分析链路 → 越界拦截，共 15 项断言。
 
+## 启动守卫
+
+`FISHCATEGORY_ROOT` 未设置或指向不存在的目录时，服务会**直接退出并返回码 1**，不会退回到当前工作目录。
+
+这是刻意的：MCP 客户端启动子进程时的工作目录不可预测，若默认使用它，
+工具会往系统目录里创建 `work/`，并可能读取非预期的文件。启动即失败比静默出错安全。
+
+## 协议版本
+
+支持 `2024-11-05`、`2025-03-26`、`2025-06-18`，按客户端请求回显；请求了不认识的版本时回落到 `2024-11-05`。
+
+所有工具结果都是纯文本 content，不含 `structuredContent`，因此三个版本下的行为一致。
+
+## serverInfo.instructions
+
+`initialize` 会在 `serverInfo.instructions` 里返回一段工作流约定，多数客户端会把它注入模型上下文：
+
+> 必须按 profile_data → save_analysis_request → run_stats → save_verdict 顺序调用；
+> 阈值必须在统计前落盘，事后不得修改；结论要看置信区间与阈值的关系，不能只看 p 值。
+
+这样模型在第一次调用前就知道规矩，不必由用户每次复述。
 ## 限制
 
 - 只实现 stdio 传输，不含 HTTP/SSE

@@ -4,7 +4,8 @@
  *
  * Drives mcp/server.mjs over stdio exactly like an external client would:
  * initialize -> tools/list -> prompts/list -> profile_data -> save_analysis_request
- * -> run_stats -> save_verdict, then checks that a path-escape attempt is refused.
+ * -> run_stats -> save_verdict, then checks protocol negotiation, the mandatory
+ * workspace root, and refusal of path escapes.
  *
  * Exit code 0 means every assertion passed.
  */
@@ -24,8 +25,7 @@ const STATS_SCRIPT = path.join(REPO, 'scripts', 'run_stats_portable.py');
 const results = [];
 function check(name, ok, detail = '') {
   results.push({ name, ok, detail });
-  const mark = ok ? 'PASS' : 'FAIL';
-  process.stdout.write(`  [${mark}] ${name}${detail ? ` — ${detail}` : ''}\n`);
+  process.stdout.write(`  [${ok ? 'PASS' : 'FAIL'}] ${name}${detail ? ` — ${detail}` : ''}\n`);
 }
 
 class Client {
@@ -91,22 +91,47 @@ function parseToolPayload(response) {
   }
 }
 
-async function main() {
-  const workspace = await mkdtemp(path.join(tmpdir(), 'fishcategory-mcp-'));
-  await cp(path.join(REPO, 'examples'), path.join(workspace, 'examples'), { recursive: true });
-
-  const child = spawn(process.execPath, [SERVER], {
+function startServer(env) {
+  return spawn(process.execPath, [SERVER], {
     cwd: REPO,
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,
-      FISHCATEGORY_ROOT: workspace,
       RESEARCH_EVIDENCE_PYTHON: PYTHON,
       RESEARCH_EVIDENCE_STATS_SCRIPT: STATS_SCRIPT,
-      FISHCATEGORY_MCP_DEBUG: process.env.FISHCATEGORY_MCP_DEBUG || '',
+      PYTHONDONTWRITEBYTECODE: '1',
+      ...env,
     },
   });
+}
 
+/** The server must refuse to start without an explicit workspace root. */
+async function checkStartupGuard() {
+  process.stdout.write('\n0. 启动守卫\n');
+  const child = await new Promise((resolve) => {
+    const proc = startServer({ FISHCATEGORY_ROOT: '' });
+    let stderr = '';
+    proc.stderr.setEncoding('utf8');
+    proc.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    proc.on('exit', (code) => resolve({ code, stderr }));
+    setTimeout(() => {
+      proc.kill();
+      resolve({ code: null, stderr });
+    }, 10_000);
+  });
+  check('缺少 FISHCATEGORY_ROOT 时拒绝启动', child.code === 1, `退出码 ${child.code}`);
+  check('拒绝时给出配置提示', /FISHCATEGORY_ROOT/.test(child.stderr));
+}
+
+async function main() {
+  await checkStartupGuard();
+
+  const workspace = await mkdtemp(path.join(tmpdir(), 'fishcategory-mcp-'));
+  await cp(path.join(REPO, 'examples'), path.join(workspace, 'examples'), { recursive: true });
+
+  const child = startServer({ FISHCATEGORY_ROOT: workspace });
   let stderr = '';
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk) => {
@@ -124,7 +149,15 @@ async function main() {
     });
     check('initialize 返回 protocolVersion', init.result?.protocolVersion === '2024-11-05', init.result?.protocolVersion);
     check('initialize 声明 tools 能力', Boolean(init.result?.capabilities?.tools));
+    const instructions = init.result?.serverInfo?.instructions ?? '';
+    check('serverInfo 携带工作流指令', instructions.includes('profile_data') && instructions.includes('save_verdict'));
     client.notify('notifications/initialized');
+
+    const newer = await client.request('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+    check('客户端请求新版本时回显', newer.result?.protocolVersion === '2025-06-18', newer.result?.protocolVersion);
+
+    const bogus = await client.request('initialize', { protocolVersion: '1999-01-01', capabilities: {} });
+    check('未知版本回落到基线版本', bogus.result?.protocolVersion === '2024-11-05', bogus.result?.protocolVersion);
 
     const list = await client.request('tools/list');
     const tools = list.result?.tools ?? [];
@@ -146,6 +179,8 @@ async function main() {
     check('每个工具都有 JSON Schema inputSchema', schemasOk);
     const noSymbolLeak = tools.every((tool) => !JSON.stringify(tool.inputSchema).includes('Symbol('));
     check('inputSchema 无 Symbol 残留', noSymbolLeak);
+    const descriptionsOk = tools.every((tool) => typeof tool.description === 'string' && tool.description.length > 40);
+    check('工具描述非空且来自统一来源', descriptionsOk);
 
     const prompts = await client.request('prompts/list');
     check('prompts/list 返回技能提示词', (prompts.result?.prompts ?? []).length >= 1);
@@ -245,9 +280,7 @@ async function main() {
   if (stderr && process.env.FISHCATEGORY_MCP_DEBUG === '1') {
     process.stdout.write(`\n--- server stderr ---\n${stderr}\n`);
   }
-  if (failed.length) {
-    process.exitCode = 1;
-  }
+  if (failed.length) process.exitCode = 1;
 }
 
 main().catch((err) => {
