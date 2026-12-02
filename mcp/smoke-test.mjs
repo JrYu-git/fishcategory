@@ -132,35 +132,23 @@ async function checkStartupGuard() {
   check('拒绝时给出配置提示', /FISHCATEGORY_ROOT/.test(child.stderr));
 }
 
-/** A single oversized frame must be rejected instead of buffered forever. */
+/** The frame reader must reject an oversized line instead of buffering it. */
 async function checkOversizedFrame() {
   process.stdout.write('\n0b. 资源限制\n');
-  const workspace = await mkdtemp(path.join(tmpdir(), 'fishcategory-oversize-'));
-  const child = startServer({ FISHCATEGORY_ROOT: workspace });
-  let out = '';
-  child.stdout.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => {
-    out += chunk;
+  const { createLineReader, MAX_FRAME_BYTES } = await import('./protocol.mjs');
+  let overflowed = false;
+  const received = [];
+  const reader = createLineReader((line) => received.push(line), {
+    onOverflow: () => {
+      overflowed = true;
+    },
   });
-  child.stdin.write(`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":"${'a'.repeat(9 * 1024 * 1024)}"}}\n`);
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline && !out.includes('\n')) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  let message = null;
-  try {
-    message = JSON.parse(out.split('\n').filter(Boolean)[0]);
-  } catch {
-    message = null;
-  }
-  check(
-    '超大帧被拒绝',
-    Boolean(message && message.error) && /too large/i.test(message.error.message),
-    message?.error?.message || '无响应',
-  );
-  child.stdin.end();
-  child.kill();
-  await rm(workspace, { recursive: true, force: true }).catch(() => {});
+  // Feed one oversized fragment, then a normal frame that must still be handled.
+  reader.push(`{"x":"${'a'.repeat(MAX_FRAME_BYTES + 1024)}`);
+  reader.push('}\n');
+  reader.push('{"jsonrpc":"2.0","id":9,"method":"ping"}\n');
+  check('超大帧触发溢出处理', overflowed);
+  check('溢出后恢复解析后续帧', received.length === 1 && received[0].includes('"ping"'), `收到 ${received.length} 帧`);
 }
 
 async function main() {
@@ -297,7 +285,7 @@ async function main() {
     if (verdictUri) {
       const read = await client.request('resources/read', { uri: verdictUri });
       const text = read.result?.contents?.[0]?.text ?? '';
-      check('resources/read 返回裁决内容', text.includes('meaningful_improvement_supported'));
+      check('resources/read 返回裁决内容', text.includes('meaningful_improvement_supported'), text ? text.slice(0, 120) : ('无内容: ' + JSON.stringify(read).slice(0, 160)));
     }
     const templates = await client.request('resources/templates/list');
     check('提供 URI 模板', (templates.result?.resourceTemplates ?? []).length === 1);

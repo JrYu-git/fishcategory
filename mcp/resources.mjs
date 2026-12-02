@@ -134,12 +134,10 @@ export async function readResource(uri, workspaceRoot) {
   } catch {
     throw Object.assign(new Error(`Artifact not found: ${uri}`), { code: 'NOT_FOUND' });
   }
-  if (
-    !pathIsWithin(canonicalRoot, canonicalRun) ||
-    path.relative(runDir, canonicalRun) !== '' ||
-    !pathIsWithin(canonicalRun, canonicalTarget) ||
-    path.relative(target, canonicalTarget) !== ''
-  ) {
+  // Compare canonical paths only. Comparing a canonical path against the
+  // requested one is unreliable on Windows, where short (8.3) paths and drive
+  // letter casing can differ without any link being involved.
+  if (!pathIsWithin(canonicalRoot, canonicalRun) || !pathIsWithin(canonicalRun, canonicalTarget)) {
     throw Object.assign(new Error('Resource path escapes the run directory'), { code: 'BAD_URI' });
   }
 
