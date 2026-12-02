@@ -33,6 +33,7 @@
     "README.md",
     "LICENSE",
     "VERSIONS.md",
+    "ARCHITECTURE.md",
     "mcp/**",
     "scripts/check-contract-drift.mjs"
   ],

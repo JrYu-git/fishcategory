@@ -24,6 +24,7 @@ const ARTIFACTS = [
 ];
 
 const MAX_RUNS = 50;
+export const PAGE_SIZE = 50;
 
 export const RESOURCE_TEMPLATE = {
   uriTemplate: `${URI_SCHEME}/{run_id}/{artifact}`,
@@ -62,6 +63,7 @@ export function parseUri(uri) {
   return { runId, artifact };
 }
 
+/** Newest runs first, capped so a huge workspace cannot stall the listing. */
 async function listRunDirectories(workspaceRoot) {
   const workDir = path.join(workspaceRoot, 'work');
   let entries;
@@ -88,20 +90,38 @@ async function listRunDirectories(workspaceRoot) {
   return runs.slice(0, MAX_RUNS);
 }
 
-export async function listResources(workspaceRoot) {
+export async function listRunIds(workspaceRoot) {
   const runs = await listRunDirectories(workspaceRoot);
-  const resources = [];
+  return runs.map((run) => run.runId);
+}
+
+export function encodeCursor(offset) {
+  return Buffer.from(JSON.stringify({ o: offset }), 'utf8').toString('base64url');
+}
+
+function decodeCursor(cursor) {
+  if (typeof cursor !== 'string' || cursor.length === 0) return 0;
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    return Number.isInteger(parsed.o) && parsed.o >= 0 ? parsed.o : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * One directory listing per run (not one stat per artifact), then flatten in a
+ * stable order so the cursor stays meaningful across pages.
+ */
+async function flattenArtifacts(workspaceRoot) {
+  const runs = await listRunDirectories(workspaceRoot);
+  const flat = [];
   for (const run of runs) {
+    const names = await readdir(run.full).catch(() => []);
+    const present = new Set(names);
     for (const artifact of ARTIFACTS) {
-      const full = path.join(run.full, artifact);
-      let info;
-      try {
-        info = await stat(full);
-      } catch {
-        continue;
-      }
-      if (!info.isFile()) continue;
-      resources.push({
+      if (!present.has(artifact)) continue;
+      flat.push({
         uri: `${URI_SCHEME}/${run.runId}/${artifact}`,
         name: `${run.runId.slice(0, 8)}/${artifact}`,
         description: `Run ${run.runId} — ${artifact}`,
@@ -109,7 +129,17 @@ export async function listResources(workspaceRoot) {
       });
     }
   }
-  return resources;
+  return flat;
+}
+
+export async function listResources(workspaceRoot, { cursor, pageSize = PAGE_SIZE } = {}) {
+  const flat = await flattenArtifacts(workspaceRoot);
+  const offset = decodeCursor(cursor);
+  const page = flat.slice(offset, offset + pageSize);
+  const nextOffset = offset + pageSize;
+  const result = { resources: page, total: flat.length };
+  if (nextOffset < flat.length) result.nextCursor = encodeCursor(nextOffset);
+  return result;
 }
 
 export async function readResource(uri, workspaceRoot) {
@@ -123,7 +153,8 @@ export async function readResource(uri, workspaceRoot) {
   }
 
   // Second gate: resolve symlinks and re-check. path.relative does not follow
-  // links, so a symlinked artifact could otherwise point outside the workspace.
+  // links, so a symlinked artifact or a junctioned run directory could
+  // otherwise point outside the workspace.
   let canonicalRun;
   let canonicalTarget;
   let canonicalRoot;

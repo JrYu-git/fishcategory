@@ -75,13 +75,17 @@ export async function resolveRoot(explicitRoot) {
  * Errors become isError results rather than protocol errors, so the model can
  * read the failure reason and correct its arguments.
  */
-export async function callTool(name, args, { workspaceRoot } = {}) {
+export async function callTool(name, args, { workspaceRoot, signal } = {}) {
   const tool = findTool(name);
   if (!tool) {
     return { isError: true, text: `Unknown tool: ${name}. Available: ${TOOL_NAMES.join(', ')}` };
   }
+  // Cancellation cannot interrupt work already inside a tool implementation, but
+  // it does stop a queued call from starting and discards the reply afterwards.
+  if (signal && signal.aborted) return { isError: true, text: 'CANCELLED: the request was cancelled before it started' };
   try {
     const root = await resolveRoot(workspaceRoot);
+    if (signal && signal.aborted) return { isError: true, text: 'CANCELLED: the request was cancelled before it started' };
     const payload = await tool.handler(args ?? {}, { workspaceRoot: root });
     return { isError: false, text: JSON.stringify(payload, null, 2) };
   } catch (err) {

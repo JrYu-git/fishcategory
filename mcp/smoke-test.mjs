@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdtemp, cp, readdir, rm, writeFile, symlink, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -375,6 +376,42 @@ async function main() {
 
     const bad = await client.request('some/unknown/method');
     check('未知方法返回 -32601', bad.error?.code === -32601, String(bad.error?.code));
+    process.stdout.write('\n5. 分页、补全与取消\n');
+    const { listResources } = await import('./resources.mjs');
+    const pageWorkspace = await mkdtemp(path.join(tmpdir(), 'fishcategory-page-'));
+    for (let n = 0; n < 3; n += 1) {
+      const id = randomUUID();
+      const dir = path.join(pageWorkspace, 'work', `run-${id}`);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, 'verdict.json'), '{"k":1}', 'utf8');
+      await writeFile(path.join(dir, 'analysis.json'), '{"k":2}', 'utf8');
+    }
+    const firstPage = await listResources(pageWorkspace, { pageSize: 2 });
+    check('分页返回游标', firstPage.resources.length === 2 && Boolean(firstPage.nextCursor), `共 ${firstPage.total} 个`);
+    const secondPage = await listResources(pageWorkspace, { pageSize: 2, cursor: firstPage.nextCursor });
+    check(
+      '游标取到下一页',
+      secondPage.resources.length === 2 && secondPage.resources[0].uri !== firstPage.resources[0].uri,
+    );
+    const lastPage = await listResources(pageWorkspace, { pageSize: 2, cursor: secondPage.nextCursor });
+    check('末页不再返回游标', lastPage.resources.length === 2 && !lastPage.nextCursor);
+    check('坏游标回退到第一页', (await listResources(pageWorkspace, { pageSize: 2, cursor: 'not-a-cursor' })).resources.length === 2);
+    await rm(pageWorkspace, { recursive: true, force: true }).catch(() => {});
+
+    const completeRun = await client.request('completion/complete', {
+      ref: { type: 'ref/resource', uri: 'fishcategory://runs/{run_id}/{artifact}' },
+      argument: { name: 'run_id', value: runId.slice(0, 4) },
+    });
+    check('run_id 补全命中', (completeRun.result?.completion?.values ?? []).includes(runId));
+    const completeArtifact = await client.request('completion/complete', {
+      ref: { type: 'ref/resource', uri: 'fishcategory://runs/{run_id}/{artifact}' },
+      argument: { name: 'artifact', value: 'verdict' },
+    });
+    check('artifact 补全命中', (completeArtifact.result?.completion?.values ?? []).includes('verdict.json'));
+
+    client.notify('notifications/cancelled', { requestId: 987654 });
+    const afterCancel = await client.request('ping');
+    check('取消未知请求后服务仍可用', Boolean(afterCancel.result));
   } finally {
     child.stdin.end();
     child.kill();

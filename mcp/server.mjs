@@ -30,7 +30,7 @@ import {
   createLineReader,
 } from './protocol.mjs';
 import { listTools, callTool, TOOL_NAMES } from './adapters.mjs';
-import { listResources, readResource, RESOURCE_TEMPLATE } from './resources.mjs';
+import { listResources, readResource, listRunIds, RESOURCE_TEMPLATE, ARTIFACT_NAMES } from './resources.mjs';
 
 const DEBUG = process.env.FISHCATEGORY_MCP_DEBUG === '1';
 
@@ -131,6 +131,7 @@ const HANDLERS = {
         tools: { listChanged: false },
         prompts: { listChanged: false },
         resources: { listChanged: false, subscribe: false },
+        completions: {},
       },
       serverInfo: { ...SERVER_INFO, instructions: SERVER_INSTRUCTIONS },
     };
@@ -144,10 +145,13 @@ const HANDLERS = {
     return { tools: listTools() };
   },
 
-  async 'tools/call'(params) {
+  async 'tools/call'(params, ctx) {
     const name = params && params.name;
     if (!name) throw Object.assign(new Error('tools/call requires a tool name'), { rpcCode: RPC.INVALID_PARAMS });
-    const outcome = await callTool(name, params.arguments, { workspaceRoot: WORKSPACE_ROOT });
+    const outcome = await callTool(name, params.arguments, {
+      workspaceRoot: WORKSPACE_ROOT,
+      signal: ctx && ctx.signal,
+    });
     const payload = { content: [{ type: 'text', text: outcome.text }] };
     if (outcome.isError) payload.isError = true;
     return payload;
@@ -176,8 +180,28 @@ const HANDLERS = {
     };
   },
 
-  async 'resources/list'() {
-    return { resources: await listResources(WORKSPACE_ROOT) };
+  async 'resources/list'(params) {
+    const page = await listResources(WORKSPACE_ROOT, { cursor: params && params.cursor });
+    const payload = { resources: page.resources };
+    if (page.nextCursor) payload.nextCursor = page.nextCursor;
+    return payload;
+  },
+
+  async 'completion/complete'(params) {
+    const ref = params && params.ref;
+    const argument = (params && params.argument) || {};
+    if (!ref || ref.type !== 'ref/resource') return { completion: { values: [], hasMore: false } };
+    const value = String(argument.value ?? '').toLowerCase();
+    if (argument.name === 'run_id') {
+      const ids = await listRunIds(WORKSPACE_ROOT);
+      const values = ids.filter((id) => id.startsWith(value)).slice(0, 100);
+      return { completion: { values, hasMore: ids.length > values.length, total: ids.length } };
+    }
+    if (argument.name === 'artifact') {
+      const values = ARTIFACT_NAMES.filter((name) => name.toLowerCase().includes(value)).slice(0, 100);
+      return { completion: { values, hasMore: false, total: ARTIFACT_NAMES.length } };
+    }
+    return { completion: { values: [], hasMore: false } };
   },
 
   'resources/templates/list'() {
@@ -192,6 +216,25 @@ const HANDLERS = {
   },
 };
 
+/** Requests currently executing, keyed by JSON-RPC id, for cancellation. */
+const INFLIGHT = new Map();
+
+function handleNotification(method, params) {
+  if (method === 'notifications/cancelled') {
+    const target = params && params.requestId;
+    const controller = INFLIGHT.get(target);
+    if (controller) {
+      controller.abort();
+      INFLIGHT.delete(target);
+      log('cancelled request', target);
+    } else {
+      log('cancel for an unknown or finished request', target);
+    }
+    return;
+  }
+  log('notification', method);
+}
+
 async function dispatch(message) {
   const { id, method, params } = message;
 
@@ -201,7 +244,7 @@ async function dispatch(message) {
 
   // Notifications (no id) never receive a response.
   if (isNotification(message)) {
-    log('notification', method);
+    handleNotification(method, params);
     return null;
   }
 
@@ -210,13 +253,20 @@ async function dispatch(message) {
     return error(id, RPC.METHOD_NOT_FOUND, `Method not found: ${method}`);
   }
 
+  const controller = new AbortController();
+  INFLIGHT.set(id, controller);
   try {
-    const payload = await handler(params);
+    const payload = await handler(params, { signal: controller.signal });
+    // A cancelled request must stay silent: the client already dropped it.
+    if (controller.signal.aborted) return null;
     return result(id, payload);
   } catch (err) {
+    if (controller.signal.aborted) return null;
     const code = err && err.rpcCode ? err.rpcCode : RPC.INTERNAL_ERROR;
     log('handler error', method, err && err.message);
     return error(id, code, err && err.message ? err.message : 'Internal error');
+  } finally {
+    INFLIGHT.delete(id);
   }
 }
 

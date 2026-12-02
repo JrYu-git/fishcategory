@@ -111,10 +111,26 @@ fishcategory://runs/<run_id>/exclusion-log.json
 fishcategory://runs/<run_id>/input-snapshot.json
 ```
 
-- `resources/list` 按运行时间倒序列出最近的产物（最多 50 次运行）
+- `resources/list` 按运行时间倒序、游标分页（单页最多 50 条，扫描最近 50 次运行）；返回的 `nextCursor` 作为 `cursor` 参数可继续取下一页
 - `resources/read` 读取单个产物，返回 JSON 文本
 - `resources/templates/list` 提供 URI 模板，便于客户端自行拼地址
 - 只暴露固定白名单里的 7 个文件名；run_id 必须是合法 UUID，越界或伪造的 URI 一律拒绝
+## 自动补全
+
+`completion/complete` 支持补全资源模板里的两个变量：
+
+- `run_id` —— 取工作区里已存在的运行 ID，按前缀过滤
+- `artifact` —— 取允许的产物名（`verdict.json`、`analysis.json` 等），按子串过滤
+
+只对 `ref/resource` 生效；提示词没有参数，因此不提供补全。
+
+## 取消
+
+客户端发 `notifications/cancelled` 并带上 `requestId` 时：
+
+- 还没开始执行的调用会直接放弃，不产生副作用
+- 已经开始执行的调用无法中途打断（工具内部不接收取消信号），但**回复会被丢弃**，客户端不会收到过期结果
+- 取消一个已完成的请求是安全的空操作
 ## 安全边界
 
 - 所有路径都必须在 `FISHCATEGORY_ROOT` 内，越界（如 `../../etc/passwd`）会被拒绝
@@ -131,7 +147,7 @@ fishcategory://runs/<run_id>/input-snapshot.json
 node mcp/smoke-test.mjs
 ```
 
-会完整跑一遍启动守卫 → 握手 → 工具清单 → 四步分析链路 → 资源读取 → 越界拦截，共 31 项断言。
+会完整跑一遍启动守卫 → 超限拒绝 → 握手 → 工具清单 → 四步分析链路 → 资源读取 → 越界拦截 → 分页 / 补全 / 取消，共 39 项断言。
 
 ## 启动守卫
 

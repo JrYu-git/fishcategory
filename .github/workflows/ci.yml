@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        node: ['20', '24']
+        node: ['20', '22', '24']
     steps:
       - uses: actions/checkout@v4
 
@@ -47,3 +47,21 @@ jobs:
             exit 1
           fi
           echo "clean"
+
+      - name: Verify npm pack contents
+        shell: bash
+        run: |
+          npm pack --dry-run --json > pack.json
+          node -e "
+            const pkg = require('./pack.json');
+            const files = pkg[0].files.map((f) => f.path);
+            const required = ['mcp/server.mjs', 'mcp/adapters.mjs', 'mcp/resources.mjs',
+                              'plugin/index.mjs', 'LICENSE', 'VERSIONS.md', 'ARCHITECTURE.md'];
+            const missing = required.filter((f) => !files.includes(f));
+            const unexpected = files.filter((f) =>
+              f.startsWith('work/') || f.includes('node_modules') || f.startsWith('.github/') ||
+              f.endsWith('.pyc') || f.startsWith('__pycache__'));
+            if (missing.length) { console.error('missing from package:', missing); process.exit(1); }
+            if (unexpected.length) { console.error('unexpected in package:', unexpected); process.exit(1); }
+            console.log('pack ok:', files.length, 'files');
+          "
