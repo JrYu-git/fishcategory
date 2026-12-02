@@ -51,7 +51,7 @@ const object = (properties, required = Object.keys(properties)) => ({
   additionalProperties: false,
 });
 
-const profileParameters = object({
+export const profileParameters = object({
   file_path: string('CSV path relative to the active workspace; absolute paths are accepted only when they resolve inside that workspace.', { maxLength: 4096 }),
   before_column: string('Exact CSV header for paired/wide data; for long independent data, the exact reference-group label used in the primary contrast.', { maxLength: 256 }),
   after_column: string('Exact CSV header for paired/wide data; for long independent data, the exact comparison-group label used in the primary contrast.', { maxLength: 256 }),
@@ -64,7 +64,7 @@ const profileParameters = object({
   group_labels: stringArray('For 3–8 long-layout independent groups, list every exact observed label. before_column is the reference and after_column is the prespecified primary comparison; all pairwise comparisons receive multiplicity correction.'),
 }, ['file_path', 'before_column', 'after_column', 'design', 'pairing_key', 'row_order_confirmed']);
 
-const normalizeParameters = object({
+export const normalizeParameters = object({
   input_mode: string('wide for a two-column CSV, or two_files for one column in each of two CSV files.', { enum: ['wide', 'two_files'] }),
   file_path: string('First source CSV inside the active workspace.', { maxLength: 4096 }),
   second_file_path: string('Second source CSV for two_files mode.', { maxLength: 4096 }),
@@ -75,7 +75,7 @@ const normalizeParameters = object({
   trailing_blanks_are_structural: boolean('True only when the user confirms trailing blank cells are padding rather than missing measurements. Interior blanks are always preserved as missing.'),
 }, ['input_mode', 'file_path', 'before_column', 'after_column', 'before_group', 'after_group', 'trailing_blanks_are_structural']);
 
-const analysisRequestParameters = object({
+export const analysisRequestParameters = object({
   run_id: string('Exact UUID returned by a successful profile_data result. Do not create or guess a run ID.', { maxLength: 36, pattern: RUN_ID_PATTERN }),
   outcome_name: string('User-confirmed name of the primary outcome.', { maxLength: 256 }),
   outcome_unit: string('User-confirmed outcome and practical threshold unit.', { maxLength: 128 }),
@@ -97,16 +97,16 @@ const analysisRequestParameters = object({
   archive_input_snapshot: boolean('True only when the user explicitly agrees to retain an exact copy of this CSV in the local run artifacts for later recovery and reproducibility. Default false.'),
 }, ['run_id', 'outcome_name', 'outcome_unit', 'meaningful_improvement_threshold', 'improvement_direction', 'threshold_predeclared', 'allow_incomplete_cases', 'alpha', 'study_suitability', 'archive_input_snapshot']);
 
-const runParameters = object({
+export const runParameters = object({
   run_id: string('Exact UUID returned by a successful profile_data result and linked to a saved analysis request.', { maxLength: 36, pattern: RUN_ID_PATTERN }),
 });
 
-const recentRunsParameters = object({
+export const recentRunsParameters = object({
   limit: { [KIND]: 'Integer', type: 'integer', description: 'Maximum number of recent run summaries to return (1–100; default 10).', minimum: 1, maximum: 100 },
   offset: { [KIND]: 'Integer', type: 'integer', description: 'Zero-based page offset; use next_offset from the previous response. Maximum 10,000.', minimum: 0, maximum: 10000 },
 }, []);
 
-const controlledPrepostParameters = object({
+export const controlledPrepostParameters = object({
   file_path: string('Long-format source CSV inside the active workspace.', { maxLength: 4096 }),
   unit_column: string('Participant or experimental-unit ID column.', { maxLength: 256 }),
   group_column: string('Two-level control/intervention group column.', { maxLength: 256 }),
@@ -118,7 +118,7 @@ const controlledPrepostParameters = object({
   followup_time: string('Exact follow-up-time label.', { maxLength: 128 }),
 });
 
-const verdictParameters = object({
+export const verdictParameters = object({
   run_id: string('Exact UUID returned by a successful profile_data result. Do not create or guess a run ID.', { maxLength: 36, pattern: RUN_ID_PATTERN }),
   category: string('Evidence verdict category.', { enum: [
     'meaningful_improvement_supported',

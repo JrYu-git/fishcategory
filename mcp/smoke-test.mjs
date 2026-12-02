@@ -1,0 +1,256 @@
+#!/usr/bin/env node
+/**
+ * End-to-end smoke test for the MCP adapter.
+ *
+ * Drives mcp/server.mjs over stdio exactly like an external client would:
+ * initialize -> tools/list -> prompts/list -> profile_data -> save_analysis_request
+ * -> run_stats -> save_verdict, then checks that a path-escape attempt is refused.
+ *
+ * Exit code 0 means every assertion passed.
+ */
+
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { mkdtemp, cp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '..');
+const SERVER = path.join(HERE, 'server.mjs');
+const PYTHON = process.env.RESEARCH_EVIDENCE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+const STATS_SCRIPT = path.join(REPO, 'scripts', 'run_stats_portable.py');
+
+const results = [];
+function check(name, ok, detail = '') {
+  results.push({ name, ok, detail });
+  const mark = ok ? 'PASS' : 'FAIL';
+  process.stdout.write(`  [${mark}] ${name}${detail ? ` — ${detail}` : ''}\n`);
+}
+
+class Client {
+  constructor(child) {
+    this.child = child;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.buffer = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      this.buffer += chunk;
+      let index;
+      while ((index = this.buffer.indexOf('\n')) >= 0) {
+        const line = this.buffer.slice(0, index).trim();
+        this.buffer = this.buffer.slice(index + 1);
+        if (!line) continue;
+        let message;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          process.stderr.write(`non-JSON output: ${line}\n`);
+          continue;
+        }
+        const resolver = this.pending.get(message.id);
+        if (resolver) {
+          this.pending.delete(message.id);
+          resolver(message);
+        }
+      }
+    });
+  }
+
+  request(method, params) {
+    const id = this.nextId++;
+    const payload = { jsonrpc: '2.0', id, method };
+    if (params !== undefined) payload.params = params;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`timeout waiting for ${method}`));
+      }, 60_000);
+      this.pending.set(id, (message) => {
+        clearTimeout(timer);
+        resolve(message);
+      });
+      this.child.stdin.write(`${JSON.stringify(payload)}\n`);
+    });
+  }
+
+  notify(method, params) {
+    const payload = { jsonrpc: '2.0', method };
+    if (params !== undefined) payload.params = params;
+    this.child.stdin.write(`${JSON.stringify(payload)}\n`);
+  }
+}
+
+function parseToolPayload(response) {
+  const text = response?.result?.content?.[0]?.text ?? '';
+  try {
+    return { data: JSON.parse(text), isError: response?.result?.isError === true, text };
+  } catch {
+    return { data: null, isError: response?.result?.isError === true, text };
+  }
+}
+
+async function main() {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'fishcategory-mcp-'));
+  await cp(path.join(REPO, 'examples'), path.join(workspace, 'examples'), { recursive: true });
+
+  const child = spawn(process.execPath, [SERVER], {
+    cwd: REPO,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      FISHCATEGORY_ROOT: workspace,
+      RESEARCH_EVIDENCE_PYTHON: PYTHON,
+      RESEARCH_EVIDENCE_STATS_SCRIPT: STATS_SCRIPT,
+      FISHCATEGORY_MCP_DEBUG: process.env.FISHCATEGORY_MCP_DEBUG || '',
+    },
+  });
+
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+
+  const client = new Client(child);
+
+  try {
+    process.stdout.write('\n1. 协议握手与工具清单\n');
+    const init = await client.request('initialize', {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'smoke-test', version: '0.0.1' },
+    });
+    check('initialize 返回 protocolVersion', init.result?.protocolVersion === '2024-11-05', init.result?.protocolVersion);
+    check('initialize 声明 tools 能力', Boolean(init.result?.capabilities?.tools));
+    client.notify('notifications/initialized');
+
+    const list = await client.request('tools/list');
+    const tools = list.result?.tools ?? [];
+    check('tools/list 返回 7 个工具', tools.length === 7, `实际 ${tools.length}`);
+    const expected = [
+      'profile_data',
+      'normalize_independent_csv',
+      'normalize_controlled_prepost',
+      'list_recent_runs',
+      'save_analysis_request',
+      'run_stats',
+      'save_verdict',
+    ];
+    const gotNames = tools.map((tool) => tool.name);
+    check('工具名完全匹配', expected.every((name) => gotNames.includes(name)), gotNames.join(', '));
+    const schemasOk = tools.every(
+      (tool) => tool.inputSchema && tool.inputSchema.type === 'object' && tool.inputSchema.properties,
+    );
+    check('每个工具都有 JSON Schema inputSchema', schemasOk);
+    const noSymbolLeak = tools.every((tool) => !JSON.stringify(tool.inputSchema).includes('Symbol('));
+    check('inputSchema 无 Symbol 残留', noSymbolLeak);
+
+    const prompts = await client.request('prompts/list');
+    check('prompts/list 返回技能提示词', (prompts.result?.prompts ?? []).length >= 1);
+
+    process.stdout.write('\n2. 完整分析链路\n');
+    const profile = await client.request('tools/call', {
+      name: 'profile_data',
+      arguments: {
+        file_path: 'examples/clear-improvement.csv',
+        before_column: 'before',
+        after_column: 'after',
+        design: 'paired',
+        pairing_key: 'unit',
+        row_order_confirmed: false,
+        data_layout: 'wide',
+      },
+    });
+    const profiled = parseToolPayload(profile);
+    const runId = profiled.data?.run_id;
+    check('profile_data 成功', !profiled.isError && Boolean(runId), profiled.isError ? profiled.text.slice(0, 160) : runId);
+    if (!runId) throw new Error('no run_id, cannot continue');
+
+    const request = await client.request('tools/call', {
+      name: 'save_analysis_request',
+      arguments: {
+        run_id: runId,
+        outcome_name: '测试指标',
+        outcome_unit: '分',
+        meaningful_improvement_threshold: 0.5,
+        improvement_direction: 'increase',
+        threshold_predeclared: true,
+        allow_incomplete_cases: false,
+        alpha: 0.05,
+        study_suitability: {
+          outcome_type: 'continuous',
+          experimental_unit: '受试者',
+          independent_units_confirmed: true,
+          no_unmodeled_clustering_confirmed: true,
+          no_additional_repeated_measures_confirmed: true,
+        },
+        archive_input_snapshot: false,
+      },
+    });
+    const requested = parseToolPayload(request);
+    check('save_analysis_request 成功', !requested.isError, requested.isError ? requested.text.slice(0, 160) : 'ok');
+
+    const stats = await client.request('tools/call', { name: 'run_stats', arguments: { run_id: runId } });
+    const statsOut = parseToolPayload(stats);
+    check('run_stats 成功（Python 子进程）', !statsOut.isError, statsOut.isError ? statsOut.text.slice(0, 200) : 'ok');
+
+    const verdict = await client.request('tools/call', {
+      name: 'save_verdict',
+      arguments: {
+        run_id: runId,
+        category: 'meaningful_improvement_supported',
+        summary: '改动后指标出现超过实务阈值的提升。',
+        reasons: ['配对检验区间下界高于预设阈值'],
+        limitations: ['样本量有限'],
+        next_step: '扩大样本复核',
+      },
+    });
+    const verdictOut = parseToolPayload(verdict);
+    check('save_verdict 成功', !verdictOut.isError, verdictOut.isError ? verdictOut.text.slice(0, 200) : 'ok');
+
+    const workEntries = await readdir(path.join(workspace, 'work')).catch(() => []);
+    check('产物落在 work/ 目录', workEntries.length > 0, `${workEntries.length} 个 run 目录`);
+
+    process.stdout.write('\n3. 安全边界\n');
+    const escaped = await client.request('tools/call', {
+      name: 'profile_data',
+      arguments: {
+        file_path: '../../etc/passwd',
+        before_column: 'a',
+        after_column: 'b',
+        design: 'paired',
+        pairing_key: '',
+        row_order_confirmed: true,
+        data_layout: 'wide',
+      },
+    });
+    const escapedOut = parseToolPayload(escaped);
+    check('越界路径被拒绝', escapedOut.isError, escapedOut.isError ? escapedOut.text.slice(0, 100) : '竟然通过了');
+
+    const unknown = await client.request('tools/call', { name: 'no_such_tool', arguments: {} });
+    check('未知工具被拒绝', parseToolPayload(unknown).isError);
+
+    const bad = await client.request('some/unknown/method');
+    check('未知方法返回 -32601', bad.error?.code === -32601, String(bad.error?.code));
+  } finally {
+    child.stdin.end();
+    child.kill();
+    await rm(workspace, { recursive: true, force: true }).catch(() => {});
+  }
+
+  const failed = results.filter((item) => !item.ok);
+  process.stdout.write(`\n合计 ${results.length} 项，通过 ${results.length - failed.length} 项，失败 ${failed.length} 项\n`);
+  if (stderr && process.env.FISHCATEGORY_MCP_DEBUG === '1') {
+    process.stdout.write(`\n--- server stderr ---\n${stderr}\n`);
+  }
+  if (failed.length) {
+    process.exitCode = 1;
+  }
+}
+
+main().catch((err) => {
+  process.stderr.write(`smoke test crashed: ${err && err.stack ? err.stack : err}\n`);
+  process.exitCode = 1;
+});
