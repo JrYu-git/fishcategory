@@ -6,7 +6,7 @@
 
 本仓库收录该项目从 `v0.1.0` 到 `v0.9.22` 共 34 个版本的完整开发史。项目最初名为 **evidence-arbiter**，`v0.3.0` 起更名为 research-evidence-agent。版本索引见 [VERSIONS.md](VERSIONS.md)。
 
-**已提供 MCP 适配器**：任何支持 Model Context Protocol 的客户端都能直接调用这 7 个工具，接入方式见 [mcp/README.md](mcp/README.md)。架构说明见 [ARCHITECTURE.md](ARCHITECTURE.md)——一份核心实现，两个宿主适配器。
+**已提供 MCP 适配器**：任何支持 Model Context Protocol 的客户端都能直接调用这 7 个工具，接入方式见 [mcp/README.md](mcp/README.md)。架构说明见 [ARCHITECTURE.md](ARCHITECTURE.md)——一份核心实现，两个宿主适配器；逐版改动见 [CHANGELOG.md](CHANGELOG.md)。
 
 > 插件包名仍为 `research-evidence-agent`，其 Agnes 标识 `ext:research-evidence-agent/evidence-adjudication` 保持不变。
 

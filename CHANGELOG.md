@@ -7,6 +7,20 @@
 
 完整的版本索引与对应发布包见 [VERSIONS.md](VERSIONS.md)，架构说明见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
+## v0.10.0 — 2026-12-02
+
+**新增 MCP 适配器**：任何支持 Model Context Protocol 的客户端都能直接调用这 7 个工具。
+
+- 新增 `mcp/`：stdio 服务、工具映射、资源分页、参数补全、请求取消
+- 新增 `ARCHITECTURE.md`，说明「一份核心 + 两个适配器」
+- 新增 GitHub Actions，覆盖 ubuntu/windows × Node 20/22/24，共 6 组
+- 工具描述抽到 `TOOL_DESCRIPTIONS`，AGH 与 MCP 共用，杜绝两边措辞漂移
+- 端到端断言 39 项
+
+`16 files changed, 1903 insertions(+), 16 deletions(-)`
+- 新增 13 个：`.github/workflows/ci.yml`、`.gitignore`、`ARCHITECTURE.md`、`CHANGELOG.md`、`LICENSE`、`VERSIONS.md` 等
+- 修改 3 个：`README.md`、`package.json`、`plugin/index.mjs`
+
 ## v0.9.22 — 2026-10-13
 
 `2 files changed, 3 insertions(+), 2 deletions(-)`
